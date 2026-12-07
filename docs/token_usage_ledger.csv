@@ -1,0 +1,4 @@
+timestamp_utc,run_type,alert_or_job,target_ci,mode,deployment,requests,prompt_tokens,cached_tokens,completion_tokens,total_tokens,estimated_cost_usd,guardrail_status,notes
+2026-12-07T15:37:00Z,itsm-backfill,connector-itsm-initial-94-docs,servicenow-cmdb,batch-embed,text-embedding-3-small,94,5750,0,0,5750,0.000115,OK,Initial 94 real ServiceNow incidents/RCAs/KBs embedded into pgvector (avg 61.2 tok/doc)
+2026-12-07T17:21:38Z,realtime-alert,aex-realtime-highcpu-mypcpoc (Sev1),mypcpoc,single-shot,gpt-5.1,1,2276,0,128,2404,0.004125,OK,Live Azure Monitor CPU stress test (L2 approved; exact Azure Monitor metric)
+2026-12-07T17:21:38Z,realtime-alert,aex-realtime-highcpu-mypcpoc (similar_incidents),mypcpoc,single-shot,text-embedding-3-small,2,42,0,0,42,0.000001,OK,Live pgvector RAG query matched INC0000005 (exact Azure Monitor metric)

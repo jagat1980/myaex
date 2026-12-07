@@ -346,3 +346,76 @@ async def test_live_azure_alert_conversion_classifier_and_evaluation() -> None:
     assert record.target_ci == "mypcpoc"
     assert record.autonomy_tier == AutonomyTier.L2
     assert record.live_diagnostics["azure_monitor_cpu_15m"][0]["avg_cpu"] == 42.1
+
+
+@pytest.mark.asyncio
+async def test_llm_reasoner_captures_openai_token_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    from evals.agentic_ops.llm_reasoner import AgentLLMReasoner
+
+    class FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "content": (
+                                '{"triage_summary": "Bounded test spike.", '
+                                '"recommended_runbook_id": "RB-3002", '
+                                '"proposed_action": "AUTO_FIX_BIGFIX"}'
+                            )
+                        }
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 2276,
+                    "completion_tokens": 128,
+                    "total_tokens": 2404,
+                    "prompt_tokens_details": {"cached_tokens": 512},
+                    "completion_tokens_details": {"reasoning_tokens": 0},
+                },
+            }
+
+    class FakeAsyncClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> "FakeAsyncClient":
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+        async def post(self, *args: Any, **kwargs: Any) -> FakeResponse:
+            return FakeResponse()
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
+
+    reasoner = AgentLLMReasoner(
+        endpoint="https://example.openai.azure.com",
+        deployment="gpt-5.1",
+        api_key="unit-test-only",
+    )
+    sim_01 = build_azure_alert_scenarios()[0]
+    context = await MockMCPProvider().gather_context("mypcpoc", "High CPU")
+    result = await reasoner.synthesize(
+        sim_01,
+        context,
+        AutonomyTier.L2,
+        ["All safety invariants satisfied."],
+    )
+
+    assert result.mode == "azure_openai"
+    assert result.token_usage is not None
+    assert result.token_usage.prompt_tokens == 2276
+    assert result.token_usage.completion_tokens == 128
+    assert result.token_usage.cached_tokens == 512
+    assert result.token_usage.total_tokens == 2404

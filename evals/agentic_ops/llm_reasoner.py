@@ -16,6 +16,7 @@ from evals.agentic_ops.models import (
     AgentContextBundle,
     AlertScenarioSpec,
     LLMReasoningResult,
+    TokenUsage,
 )
 from risk.models import AutonomyTier
 
@@ -242,6 +243,29 @@ class AgentLLMReasoner:
                 data = resp.json()
 
             content = data["choices"][0]["message"]["content"]
+            raw_usage = data.get("usage")
+            token_usage: TokenUsage | None = None
+            if isinstance(raw_usage, dict):
+                prompt_details = raw_usage.get("prompt_tokens_details") or {}
+                completion_details = raw_usage.get("completion_tokens_details") or {}
+                prompt_tok = int(raw_usage.get("prompt_tokens") or 0)
+                comp_tok = int(raw_usage.get("completion_tokens") or 0)
+                total_tok = int(raw_usage.get("total_tokens") or (prompt_tok + comp_tok))
+                token_usage = TokenUsage(
+                    prompt_tokens=prompt_tok,
+                    completion_tokens=comp_tok,
+                    cached_tokens=int(
+                        prompt_details.get("cached_tokens") or 0
+                        if isinstance(prompt_details, dict)
+                        else 0
+                    ),
+                    reasoning_tokens=int(
+                        completion_details.get("reasoning_tokens") or 0
+                        if isinstance(completion_details, dict)
+                        else 0
+                    ),
+                    total_tokens=total_tok,
+                )
             parsed: dict[str, Any] = json.loads(content)
             raw_action = str(parsed.get("proposed_action", "ESCALATE_ITSM_MANUAL"))
             bounded_action, overridden = _enforce_tier_guardrail(
@@ -259,6 +283,7 @@ class AgentLLMReasoner:
                 recommended_runbook_id=runbook,
                 proposed_action=bounded_action,
                 llm_overridden_by_policy=overridden,
+                token_usage=token_usage,
             )
         except httpx.HTTPStatusError as exc:
             logger.warning(

@@ -526,6 +526,13 @@ def render_markdown_report(records: list[DecisionAuditRecord]) -> str:
                 f"`{r.dry_run_action.executor}` (Runbook `{r.dry_run_action.runbook_id}`)",
             ]
         )
+        if r.llm_reasoning.token_usage is not None:
+            tu = r.llm_reasoning.token_usage
+            lines.append(
+                f"- **LLM Token Usage (`{r.llm_reasoning.model_or_deployment}`):** "
+                f"`{tu.prompt_tokens}` prompt (`{tu.cached_tokens}` cached) + "
+                f"`{tu.completion_tokens}` completion = `{tu.total_tokens}` total tokens"
+            )
         if r.dry_run_action.post_fix_checks:
             checks = ", ".join(
                 f"{c.check_name} ({c.expected_condition})"

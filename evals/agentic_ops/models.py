@@ -118,6 +118,16 @@ class DryRunAction(BaseModel):
     post_fix_checks: list[PostFixCheck] = Field(default_factory=list)
 
 
+class TokenUsage(BaseModel):
+    """Exact Azure OpenAI / Foundry token consumption returned in the response `usage` block."""
+
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    cached_tokens: int = 0
+    reasoning_tokens: int = 0
+    total_tokens: int = 0
+
+
 class LLMReasoningResult(BaseModel):
     """Result from Azure OpenAI / Foundry reasoning or deterministic fallback."""
 
@@ -127,6 +137,7 @@ class LLMReasoningResult(BaseModel):
     recommended_runbook_id: str
     proposed_action: str
     llm_overridden_by_policy: bool = False
+    token_usage: TokenUsage | None = None
 
 
 class DecisionAuditRecord(BaseModel):
