@@ -108,7 +108,7 @@ variable "apim_publisher_email" {
 
 variable "mcp_ilb_ip" {
   type        = string
-  default     = "10.240.0.50"
+  default     = "10.240.15.250"
   description = "Private static IP of the AKS Internal Load Balancer for context-graph-mcp"
 }
 
