@@ -59,6 +59,7 @@ async def run_pipeline() -> bool:
             tenant_id=tenant_id,
             staleness_minutes=staleness_minutes,
         )
+        logger.info("Marked %d stale CIs beyond %dm SLA", stale_count, staleness_minutes)
 
         # 4. Final Graph Census
         census = writer.get_graph_counts(tenant_id=tenant_id)

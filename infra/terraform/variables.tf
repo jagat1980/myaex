@@ -70,6 +70,54 @@ variable "github_repository_name" {
   description = "GitHub repository name"
 }
 
+variable "enable_prod_ha" {
+  type        = bool
+  default     = false
+  description = "Enable Cost-Optimized Prod v1 HA (Postgres GP Zone-Redundant HA + APIM Standard SKU)"
+}
+
+variable "enable_apim" {
+  type        = bool
+  default     = false
+  description = "Provision VNet-integrated Azure API Management perimeter in front of AKS ILB"
+}
+
+variable "enable_entra_apps" {
+  type        = bool
+  default     = false
+  description = "Provision declarative Entra ID App Registrations for Context Graph MCP and clients"
+}
+
+variable "enable_ibm_aex_app" {
+  type        = bool
+  default     = false
+  description = "Optional: Provision Entra ID App Registration for IBM Cloud BigFix AEX"
+}
+
+variable "apim_subnet_cidr" {
+  type        = string
+  default     = "10.240.32.0/24"
+  description = "Dedicated subnet CIDR for VNet-integrated Azure API Management"
+}
+
+variable "apim_publisher_email" {
+  type        = string
+  default     = "cloudops@internal.net"
+  description = "Publisher contact email for Azure API Management"
+}
+
+variable "mcp_ilb_ip" {
+  type        = string
+  default     = "10.240.0.50"
+  description = "Private static IP of the AKS Internal Load Balancer for context-graph-mcp"
+}
+
+variable "allowed_external_client_ips" {
+  type        = list(string)
+  default     = []
+  description = "Optional static public egress IPs allowed through APIM (e.g. IBM Cloud NAT + Foundry)"
+}
+
 variable "tags" {
   type = map(string)
   default = {

@@ -22,6 +22,9 @@ RUN pip install --no-cache-dir \
     "pydantic>=2.7.0" \
     "asyncpg>=0.29.0" \
     "neo4j>=5.19.0" \
+    "httpx>=0.27.0" \
+    "azure-identity>=1.16.0" \
+    "pyjwt[crypto]>=2.9.0" \
     "opentelemetry-api>=1.28.0"
 
 # Create unprivileged non-root user

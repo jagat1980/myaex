@@ -15,6 +15,7 @@ RUN apt-get update && \
 # Install runtime dependencies
 RUN pip install --no-cache-dir \
     "pydantic>=2.7.0" \
+    "httpx>=0.27.0" \
     "asyncpg>=0.29.0" \
     "neo4j>=5.19.0"
 

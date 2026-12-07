@@ -1,74 +1,209 @@
-"""Vector store and 768-dimensional embedding generation for pgvector."""
+"""Production Vector Store and Azure AI Foundry text-embedding-3-small (768d) client.
 
-import hashlib
+Zero-mock production implementation:
+- Calls Azure AI Foundry / Azure OpenAI embeddings REST API with dimensions=768
+  (matches existing PostgreSQL pgvector(768) schema with zero migration).
+- Retries transient 429 / 5xx responses with exponential backoff.
+- Uses AZURE_OPENAI_API_KEY or Entra ID (AzureCliCredential -> DefaultAzureCredential).
+- Never silently falls back to fake hash embeddings when unconfigured.
+"""
+
+import asyncio
 import json
-import math
-import re
-from typing import Any
-import uuid
+import logging
+import os
+from typing import Any, Protocol
 import asyncpg
+import httpx
+
 from risk.models import SearchResult, VectorDocument
 
+logger = logging.getLogger("risk.vectors")
 
-def generate_embedding(text: str, dim: int = 768) -> list[float]:
-    """Generate a deterministic, unit-normalized 768-dimensional semantic embedding.
-    
-    Uses sub-linear term frequency hashing and projection to provide semantic
-    similarity across overlapping vocabularies with zero external network dependencies.
-    """
-    if not text or not text.strip():
-        # Return zero vector if text is empty
-        return [0.0] * dim
+DEFAULT_EMBEDDING_DIM = 768
+DEFAULT_EMBEDDING_DEPLOYMENT = "text-embedding-3-small"
+DEFAULT_API_VERSION = "2024-10-21"
 
-    words = re.findall(r"\b[a-zA-Z0-9_\-\.]{2,}\b", text.lower())
-    if not words:
-        words = [text.lower().strip()]
 
-    # Also extract character 3-grams and 4-grams for subword matching
-    features: dict[str, float] = {}
-    for w in words:
-        features[w] = features.get(w, 0.0) + 1.0
-        if len(w) >= 4:
-            for i in range(len(w) - 3):
-                gram = w[i : i + 3]
-                features[f"g3_{gram}"] = features.get(f"g3_{gram}", 0.0) + 0.5
+class EmbeddingProvider(Protocol):
+    """Protocol for 768-dim text embedding generation (enables clean unit-test injection)."""
 
-    vec = [0.0] * dim
-    for feat, count in features.items():
-        weight = 1.0 + math.log(count)
-        # Hash feature to 4 independent coordinate dimensions for dense representation
-        h = hashlib.sha256(feat.encode("utf-8")).digest()
-        for idx in range(4):
-            chunk = h[idx * 4 : (idx + 1) * 4]
-            coord = int.from_bytes(chunk, byteorder="big") % dim
-            sign = 1.0 if (h[16 + idx] % 2 == 0) else -1.0
-            vec[coord] += sign * weight
+    async def embed_text(self, text: str) -> list[float]:
+        """Generate a 768-dimensional embedding vector for a single text string."""
+        ...
 
-    # Normalize to unit length (L2 norm = 1.0)
-    norm = math.sqrt(sum(x * x for x in vec))
-    if norm > 0.0:
-        vec = [round(x / norm, 6) for x in vec]
-    else:
-        vec = [0.0] * dim
+    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        """Generate 768-dimensional embedding vectors for a batch of texts."""
+        ...
 
-    return vec
+
+class AzureFoundryEmbeddingClient:
+    """Async Azure AI Foundry / Azure OpenAI embedding client (text-embedding-3-small, 768d)."""
+
+    def __init__(
+        self,
+        endpoint: str | None = None,
+        deployment: str | None = None,
+        api_version: str | None = None,
+        api_key: str | None = None,
+        dimensions: int = DEFAULT_EMBEDDING_DIM,
+        timeout_seconds: float = 20.0,
+        max_retries: int = 3,
+    ) -> None:
+        self.endpoint: str = (
+            endpoint or os.getenv("AZURE_OPENAI_ENDPOINT") or ""
+        ).strip().rstrip("/")
+        self.deployment: str = (
+            deployment
+            or os.getenv("AZURE_EMBEDDING_DEPLOYMENT")
+            or DEFAULT_EMBEDDING_DEPLOYMENT
+        ).strip()
+        self.api_version: str = (
+            api_version or os.getenv("AZURE_OPENAI_API_VERSION") or DEFAULT_API_VERSION
+        ).strip()
+        self._api_key: str = (api_key or os.getenv("AZURE_OPENAI_API_KEY") or "").strip()
+        self.dimensions = dimensions
+        self.timeout_seconds = timeout_seconds
+        self.max_retries = max_retries
+        self._cached_bearer_token: str | None = None
+
+    def _build_headers(self) -> dict[str, str]:
+        if self._api_key:
+            return {"api-key": self._api_key, "Content-Type": "application/json"}
+
+        if not self._cached_bearer_token:
+            from azure.identity import (
+                AzureCliCredential,
+                ChainedTokenCredential,
+                DefaultAzureCredential,
+            )
+
+            credential = ChainedTokenCredential(
+                AzureCliCredential(process_timeout=90),
+                DefaultAzureCredential(),
+            )
+            token = credential.get_token("https://cognitiveservices.azure.com/.default")
+            self._cached_bearer_token = token.token
+
+        return {
+            "Authorization": f"Bearer {self._cached_bearer_token}",
+            "Content-Type": "application/json",
+        }
+
+    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        """Call Azure AI Foundry /embeddings endpoint with retries on 429/5xx."""
+        if not texts:
+            return []
+
+        if not self.endpoint:
+            raise RuntimeError(
+                "AZURE_OPENAI_ENDPOINT is not configured; cannot generate production embeddings."
+            )
+
+        url = (
+            f"{self.endpoint}/openai/deployments/{self.deployment}"
+            f"/embeddings?api-version={self.api_version}"
+        )
+        cleaned_inputs = [t.strip() if t and t.strip() else "empty" for t in texts]
+        payload = {"input": cleaned_inputs, "dimensions": self.dimensions}
+
+        last_error: Exception | None = None
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            for attempt in range(self.max_retries + 1):
+                try:
+                    headers = self._build_headers()
+                    resp = await client.post(url, headers=headers, json=payload)
+                    if resp.status_code == 401 and not self._api_key and attempt == 0:
+                        # Refresh cached Entra token once on 401
+                        self._cached_bearer_token = None
+                        continue
+                    if resp.status_code in (429, 500, 502, 503, 504) and attempt < self.max_retries:
+                        backoff = float(2**attempt)
+                        logger.warning(
+                            "Embedding API returned HTTP %s (attempt %d/%d); backing off %.1fs",
+                            resp.status_code,
+                            attempt + 1,
+                            self.max_retries,
+                            backoff,
+                        )
+                        await asyncio.sleep(backoff)
+                        continue
+                    resp.raise_for_status()
+                    data = resp.json()
+                    items = sorted(data["data"], key=lambda x: int(x["index"]))
+                    vectors: list[list[float]] = []
+                    for item in items:
+                        vec = [float(v) for v in item["embedding"]]
+                        if len(vec) != self.dimensions:
+                            raise ValueError(
+                                f"Expected {self.dimensions}-dim embedding, got {len(vec)}."
+                            )
+                        vectors.append(vec)
+                    return vectors
+                except (httpx.HTTPError, ValueError, KeyError) as exc:
+                    last_error = exc
+                    if attempt < self.max_retries:
+                        await asyncio.sleep(float(2**attempt))
+                        continue
+                    raise
+
+        raise RuntimeError(f"Embedding generation failed after retries: {last_error}")
+
+    async def embed_text(self, text: str) -> list[float]:
+        """Generate a single 768-dimensional embedding vector."""
+        if not text or not text.strip():
+            return [0.0] * self.dimensions
+        batch = await self.embed_batch([text])
+        return batch[0]
+
+
+# Global injectable embedding provider
+_embedding_client: EmbeddingProvider | None = None
+
+
+def get_embedding_client() -> EmbeddingProvider:
+    """Return active production embedding provider."""
+    global _embedding_client
+    if _embedding_client is None:
+        _embedding_client = AzureFoundryEmbeddingClient()
+    return _embedding_client
+
+
+def set_embedding_client(client: EmbeddingProvider | None) -> None:
+    """Override active embedding provider (used by unit tests)."""
+    global _embedding_client
+    _embedding_client = client
+
+
+async def embed_text(text: str) -> list[float]:
+    """Convenience async helper calling the active EmbeddingProvider."""
+    return await get_embedding_client().embed_text(text)
 
 
 def format_pgvector(embedding: list[float]) -> str:
     """Format a float list into PostgreSQL pgvector literal string '[v1,v2,...]'."""
-    return "[" + ",".join(str(x) for x in embedding) + "]"
+    return "[" + ",".join(f"{x:.6f}" for x in embedding) + "]"
 
 
 class VectorStore:
     """Manages pgvector persistence and cosine similarity queries."""
 
-    def __init__(self, conn: asyncpg.Connection) -> None:
+    def __init__(
+        self,
+        conn: asyncpg.Connection,
+        embedding_client: EmbeddingProvider | None = None,
+    ) -> None:
         self.conn = conn
+        self.embedding_client = embedding_client
+
+    async def _embed(self, text: str) -> list[float]:
+        provider = self.embedding_client or get_embedding_client()
+        return await provider.embed_text(text)
 
     async def upsert_document(self, doc: VectorDocument) -> int:
         """Insert or replace a remediation intelligence document with its 768-dim embedding."""
         combined_text = f"{doc.title}\n{doc.content}"
-        embedding = generate_embedding(combined_text, dim=768)
+        embedding = await self._embed(combined_text)
         pg_vec_str = format_pgvector(embedding)
 
         meta = dict(doc.metadata)
@@ -76,7 +211,6 @@ class VectorStore:
         meta["title"] = doc.title
         meta_json = json.dumps(meta, sort_keys=True)
 
-        # Delete any prior document with identical doc_id for this tenant to ensure idempotence
         await self.conn.execute(
             """
             DELETE FROM embeddings
@@ -105,48 +239,60 @@ class VectorStore:
 
     async def search_similar(
         self,
-        tenant_id: str,
         query_text: str,
-        doc_type: str | None = None,
-        ci_id: uuid.UUID | None = None,
-        k: int = 5,
+        tenant_id: str = "t1",
+        k: int = 3,
+        doc_types: list[str] | None = None,
     ) -> list[SearchResult]:
-        """Execute pgvector cosine distance similarity search."""
-        query_vec = generate_embedding(query_text, dim=768)
+        """Perform cosine similarity search (<=>) against pgvector embeddings."""
+        query_vec = await self._embed(query_text)
         pg_vec_str = format_pgvector(query_vec)
 
-        rows = await self.conn.fetch(
-            """
-            SELECT id, tenant_id, ci_id, service_name, doc_type, content, metadata,
-                   1.0 - (embedding <=> $1::vector) AS similarity
-            FROM embeddings
-            WHERE tenant_id = $2
-              AND ($3::varchar IS NULL OR doc_type = $3)
-              AND ($4::uuid IS NULL OR ci_id = $4)
-            ORDER BY embedding <=> $1::vector
-            LIMIT $5;
-            """,
-            pg_vec_str,
-            tenant_id,
-            doc_type,
-            ci_id,
-            k,
-        )
+        if doc_types:
+            rows = await self.conn.fetch(
+                """
+                SELECT id, tenant_id, doc_type, content, service_name, ci_id, metadata,
+                       1.0 - (embedding <=> $1::vector) AS similarity
+                FROM embeddings
+                WHERE tenant_id = $2 AND doc_type = ANY($3::text[])
+                ORDER BY embedding <=> $1::vector
+                LIMIT $4;
+                """,
+                pg_vec_str,
+                tenant_id,
+                doc_types,
+                k,
+            )
+        else:
+            rows = await self.conn.fetch(
+                """
+                SELECT id, tenant_id, doc_type, content, service_name, ci_id, metadata,
+                       1.0 - (embedding <=> $1::vector) AS similarity
+                FROM embeddings
+                WHERE tenant_id = $2
+                ORDER BY embedding <=> $1::vector
+                LIMIT $3;
+                """,
+                pg_vec_str,
+                tenant_id,
+                k,
+            )
 
         results: list[SearchResult] = []
         for r in rows:
-            meta = r["metadata"]
-            if isinstance(meta, str):
-                meta = json.loads(meta)
+            raw_meta = r["metadata"]
+            parsed_meta: dict[str, Any] = (
+                json.loads(raw_meta) if isinstance(raw_meta, str) else dict(raw_meta or {})
+            )
             results.append(
                 SearchResult(
                     id=int(r["id"]),
                     tenant_id=str(r["tenant_id"]),
-                    ci_id=uuid.UUID(str(r["ci_id"])) if r["ci_id"] else None,
-                    service_name=r["service_name"],
                     doc_type=str(r["doc_type"]),
                     content=str(r["content"]),
-                    metadata=meta or {},
+                    service_name=r["service_name"],
+                    ci_id=r["ci_id"],
+                    metadata=parsed_meta,
                     similarity=round(float(r["similarity"]), 4),
                 )
             )

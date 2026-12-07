@@ -9,7 +9,7 @@ import json
 import logging
 from typing import Any, Dict, List, Optional
 import asyncpg
-from risk.vectors import format_pgvector, generate_embedding
+from risk.vectors import embed_text, format_pgvector
 
 logger = logging.getLogger(__name__)
 
@@ -33,10 +33,10 @@ async def execute_similar_incidents(
 ) -> Dict[str, Any]:
     """Execute semantic vector search against PostgreSQL embeddings table."""
     bounded_k = max(1, min(5, k))
-    
+
     # Enrich query with CI context if provided
     query_text = f"{ci} {text}" if ci else text
-    query_embedding = generate_embedding(query_text)
+    query_embedding = await embed_text(query_text)
     pgvector_str = format_pgvector(query_embedding)
 
     async with pool.acquire() as conn:

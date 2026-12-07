@@ -1,17 +1,13 @@
 """Unit tests for all 6 Context Graph MCP tools."""
 
-from datetime import datetime, timezone
-import json
 from typing import Any, Dict, List
 import pytest
 from pydantic import ValidationError
 
 from context_graph.auth import tenant_context
 from context_graph.models import (
-    BackupStatusInput,
     BlastRadiusInput,
     GetCIContextInput,
-    OwnerAndRouteInput,
     RecentChangesInput,
     SimilarIncidentsInput,
 )
@@ -165,11 +161,47 @@ async def test_owner_and_route() -> None:
     set_neo4j_driver(driver)
 
     result = await owner_and_route(ci="mypcpoc")
+    assert result["found"] is True
     assert result["root_ci"] == "mypcpoc"
     assert result["assignment_group"] == "CloudOps-Windows"
     assert result["escalation_channel"] == "pagerduty://cloudops-oncall"
     assert result["permitted_executor"] == "BigFix"
     assert result["auto_remediation_permitted"] is True
+
+
+@pytest.mark.asyncio
+async def test_owner_and_route_missing_ci_fails_closed() -> None:
+    driver = MockDriver(MockTransaction(single_record=None))
+    set_neo4j_driver(driver)
+
+    result = await owner_and_route(ci="unknown-host")
+    assert result["found"] is False
+    assert result["assignment_group"] is None
+    assert result["auto_remediation_permitted"] is False
+
+
+@pytest.mark.asyncio
+async def test_backup_status_no_backup_evidence_fails_closed() -> None:
+    no_backup_record = {
+        "name": "vm-no-backup",
+        "backup_age_hours": None,
+        "backup_healthy": None,
+        "job_name": None,
+        "last_success": None,
+        "backup_source_system": None,
+        "restore_point_time": None,
+        "source_system": "azure",
+        "last_seen": "2026-12-07T10:00:00Z",
+    }
+    driver = MockDriver(MockTransaction(single_record=no_backup_record))
+    set_neo4j_driver(driver)
+
+    result = await backup_status(ci="vm-no-backup")
+    assert result["backup_found"] is False
+    assert result["backup_healthy"] is False
+    assert result["within_rpo"] is False
+    assert result["last_backup_job"] is None
+    assert result["last_backup_success"] is None
 
 
 def test_input_validation_boundaries() -> None:

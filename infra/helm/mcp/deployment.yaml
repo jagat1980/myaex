@@ -38,6 +38,18 @@ spec:
               value: "/mnt/secrets-store/postgres-auth"
             - name: MCP_AUTH_TOKEN_FILE
               value: "/mnt/secrets-store/mcp-auth-token"
+            - name: ENTRA_TENANT_ID
+              value: "0c0696f6-cda5-4908-bedf-af3381b78d93"
+            - name: ENTRA_AUDIENCE
+              value: "api://context-graph-mcp"
+            - name: ALLOW_LEGACY_KV_TOKEN
+              value: "true"
+            - name: AZURE_OPENAI_ENDPOINT
+              value: "https://myaifoundryus.openai.azure.com"
+            - name: AZURE_EMBEDDING_DEPLOYMENT
+              value: "text-embedding-3-small"
+            - name: OTEL_SERVICE_NAME
+              value: "context-graph-mcp"
           resources:
             requests:
               cpu: 250m
@@ -61,7 +73,7 @@ spec:
             timeoutSeconds: 3
           securityContext:
             allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: false
+            readOnlyRootFilesystem: true
             runAsNonRoot: true
             runAsUser: 10001
             capabilities:
@@ -71,6 +83,8 @@ spec:
             - name: secrets-store-inline
               mountPath: "/mnt/secrets-store"
               readOnly: true
+            - name: tmp-ephemeral
+              mountPath: "/tmp"
       volumes:
         - name: secrets-store-inline
           csi:
@@ -78,3 +92,6 @@ spec:
             readOnly: true
             volumeAttributes:
               secretProviderClass: neo4j-spc
+        - name: tmp-ephemeral
+          emptyDir:
+            sizeLimit: 128Mi

@@ -5,9 +5,8 @@ and structured compact JSON output formats (< 4k tokens) carrying source_system
 and last_seen provenance per fact.
 """
 
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field, field_validator
+from typing import Optional
+from pydantic import BaseModel, Field
 
 
 class GetCIContextInput(BaseModel):

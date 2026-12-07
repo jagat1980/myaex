@@ -28,9 +28,18 @@ tenant:
 sources:
   itsm:
     type: servicenow                               # servicenow | sx
-    instance_url: https://poc-itsm.internal        # mock / sandbox endpoint
+    instance_url: https://dev503536.service-now.com
     credential_secret_name: itsm-credentials
-    tables: [cmdb_ci_server, cmdb_ci_service, cmdb_rel_ci, change_request, incident]
+    poll_minutes: 15
+    tables:
+      - cmdb_ci_server
+      - cmdb_ci_service
+      - cmdb_rel_ci
+      - sys_user_group
+      - change_request
+      - incident
+      - problem
+      - kb_knowledge
   solarwinds:
     api_url: https://api.eu-01.cloud.solarwinds.com # SolarWinds Observability SaaS (EU-01)
     credential_secret_name: solarwinds-credentials
@@ -40,6 +49,15 @@ sources:
     subscription_ids: ["d78af5f4-5d2d-4141-a725-2088437da0ca"]
     auth: workload-identity
     poll_minutes: 15
+  azure_backup:
+    subscription_ids: ["d78af5f4-5d2d-4141-a725-2088437da0ca"]
+    auth: workload-identity
+    poll_minutes: 60
+  embeddings:
+    endpoint: https://myaifoundryus.openai.azure.com
+    deployment: text-embedding-3-small
+    dimensions: 768
+    auth: workload-identity
   bigfix:
     rest_url: https://poc-bigfix.internal:52311/api # BigFix 11.0.6+
     credential_secret_name: bigfix-credentials

@@ -6,8 +6,8 @@ operational ownership, and freshness confidence for a given Configuration Item.
 
 from datetime import datetime, timezone
 import logging
-from typing import Any, Dict, Optional
-from neo4j import AsyncDriver, AsyncSession
+from typing import Any, Dict
+from neo4j import AsyncDriver
 
 logger = logging.getLogger(__name__)
 

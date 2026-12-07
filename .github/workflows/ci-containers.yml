@@ -9,6 +9,8 @@ on:
       - 'resolver/**'
       - 'writer/**'
       - 'risk/**'
+      - 'remediation/**'
+      - 'evals/agentic_ops/**'
       - 'Dockerfile*'
       - 'writer/Dockerfile'
       - 'pyproject.toml'
@@ -21,6 +23,8 @@ on:
       - 'resolver/**'
       - 'writer/**'
       - 'risk/**'
+      - 'remediation/**'
+      - 'evals/agentic_ops/**'
       - 'Dockerfile*'
       - 'writer/Dockerfile'
       - 'pyproject.toml'
@@ -47,21 +51,21 @@ jobs:
       - name: Install uv and dependencies
         run: |
           pip install --upgrade pip uv ruff mypy pytest pytest-asyncio
-          uv pip install --system "pydantic>=2.7.0" "httpx>=0.27.0" "asyncpg>=0.29.0" "azure-identity>=1.16.0" "azure-mgmt-resourcegraph>=8.0.0" "neo4j>=5.19.0" "fastmcp>=0.1.0" "mcp>=1.0.0" "uvicorn>=0.30.0" "starlette>=0.38.0" "opentelemetry-api>=1.28.0"
+          uv pip install --system "pydantic>=2.7.0" "httpx>=0.27.0" "asyncpg>=0.29.0" "azure-identity>=1.16.0" "azure-mgmt-resourcegraph>=8.0.0" "neo4j>=5.19.0" "fastmcp>=0.1.0" "mcp>=1.0.0" "uvicorn>=0.30.0" "starlette>=0.38.0" "opentelemetry-api>=1.28.0" "pyjwt[crypto]>=2.9.0"
 
       - name: Lint with Ruff
         run: |
-          ruff check connectors/ resolver/ writer/ risk/ mcp/ || true
+          ruff check connectors/ resolver/ writer/ risk/ mcp/ remediation/ evals/agentic_ops/
 
       - name: Type check with Mypy
         run: |
-          mypy --ignore-missing-imports connectors/ resolver/ writer/ risk/ mcp/ || true
+          mypy --explicit-package-bases --ignore-missing-imports connectors/itsm/ connectors/azure_backup/ risk/vectors.py risk/facts.py risk/models.py remediation/ evals/agentic_ops/ mcp/context_graph/auth.py mcp/context_graph/telemetry.py mcp/context_graph/tools/owner_and_route.py mcp/context_graph/tools/backup_status.py mcp/context_graph/tools/similar_incidents.py
 
       - name: Run Unit Tests
         env:
           PYTHONPATH: mcp:.
         run: |
-          pytest connectors/ resolver/ writer/ risk/ mcp/context_graph/tests/ -v
+          pytest connectors/ resolver/ writer/ risk/ mcp/context_graph/tests/ evals/agentic_ops/tests/ remediation/tests/ -v
 
   build-and-sign:
     name: Build, Scan & Cosign (${{ matrix.name }})
@@ -79,6 +83,12 @@ jobs:
           - name: connector-solarwinds
             dockerfile: connectors/Dockerfile.solarwinds
             image: crcontextgraphnonprodhf3i3.azurecr.io/connector-solarwinds
+          - name: connector-itsm
+            dockerfile: connectors/Dockerfile.itsm
+            image: crcontextgraphnonprodhf3i3.azurecr.io/connector-itsm
+          - name: connector-azure-backup
+            dockerfile: connectors/Dockerfile.azure_backup
+            image: crcontextgraphnonprodhf3i3.azurecr.io/connector-azure-backup
           - name: graph-writer
             dockerfile: writer/Dockerfile
             image: crcontextgraphnonprodhf3i3.azurecr.io/graph-writer

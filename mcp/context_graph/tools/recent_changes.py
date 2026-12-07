@@ -4,9 +4,8 @@ Retrieves recent change requests and active incidents on a target Configuration 
 and its 1-hop infrastructure neighbors within a configurable lookback window (up to 168 hours).
 """
 
-from datetime import datetime, timezone
 import logging
-from typing import Any, Dict, List
+from typing import Any, Dict
 from neo4j import AsyncDriver
 
 logger = logging.getLogger(__name__)

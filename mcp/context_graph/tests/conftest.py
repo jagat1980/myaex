@@ -3,10 +3,27 @@
 from datetime import datetime, timezone
 import json
 from typing import Any, Dict, List, Optional
-from unittest.mock import AsyncMock, MagicMock
 import pytest
 
-from context_graph.server import set_db_pool, set_neo4j_driver
+from risk.vectors import set_embedding_client
+
+
+class FakeEmbeddingClient:
+    """Deterministic test double implementing EmbeddingProvider (zero network calls)."""
+
+    async def embed_text(self, text: str) -> list[float]:
+        val = float((len(text) % 10) + 1) / 100.0
+        return [val] * 768
+
+    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        return [await self.embed_text(t) for t in texts]
+
+
+@pytest.fixture(autouse=True)
+def inject_test_embedding_client() -> Any:
+    set_embedding_client(FakeEmbeddingClient())
+    yield
+    set_embedding_client(None)
 
 
 class MockNeo4jRecord:

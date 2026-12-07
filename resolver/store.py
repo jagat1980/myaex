@@ -5,7 +5,6 @@ import logging
 from typing import Any
 import uuid
 import asyncpg
-from connectors.common.models import NormalisedRecord
 
 logger = logging.getLogger("resolver.store")
 

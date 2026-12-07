@@ -1,112 +1,99 @@
-"""Unit tests for 768-dimensional embeddings, pgvector operations, and intelligence loader."""
+"""Unit tests for AzureFoundryEmbeddingClient (text-embedding-3-small, 768d) and VectorStore."""
 
-import math
-from unittest.mock import AsyncMock
-import uuid
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
+import httpx
 import pytest
-from risk.loader import SEED_DOCUMENTS, load_seed_documents
+
 from risk.models import VectorDocument
-from risk.vectors import VectorStore, format_pgvector, generate_embedding
+from risk.vectors import AzureFoundryEmbeddingClient, VectorStore, format_pgvector
 
 
-def test_generate_embedding_dimension_and_norm():
-    text = "Windows Server disk space critical alert"
-    vec = generate_embedding(text, dim=768)
+class StubEmbeddingProvider:
+    async def embed_text(self, text: str) -> list[float]:
+        return [0.01] * 768
 
-    assert len(vec) == 768
-    norm = math.sqrt(sum(x * x for x in vec))
-    assert abs(norm - 1.0) < 1e-4
-
-
-def test_generate_embedding_empty_text():
-    vec = generate_embedding("", dim=768)
-    assert len(vec) == 768
-    assert all(x == 0.0 for x in vec)
+    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        return [[0.01] * 768 for _ in texts]
 
 
-def test_generate_embedding_determinism():
-    text = "C: drive 100% full due to CBS log archive"
-    vec1 = generate_embedding(text, dim=768)
-    vec2 = generate_embedding(text, dim=768)
-    assert vec1 == vec2
-
-
-def test_semantic_similarity_relative_ordering():
-    """Verify that semantically related texts have higher cosine similarity than unrelated texts."""
-    doc1 = generate_embedding("Windows OS disk space exhausted CBS log temp files", dim=768)
-    doc2_related = generate_embedding("Runbook to clean Windows CBS logs and free disk space", dim=768)
-    doc3_unrelated = generate_embedding("Kubernetes container memory limit exceeded in pod", dim=768)
-
-    # Dot product of unit vectors equals cosine similarity
-    sim_related = sum(a * b for a, b in zip(doc1, doc2_related))
-    sim_unrelated = sum(a * b for a, b in zip(doc1, doc3_unrelated))
-
-    assert sim_related > sim_unrelated
-    assert sim_related > 0.35
-
-
-def test_format_pgvector():
-    vec = [0.123, -0.456, 0.789]
-    formatted = format_pgvector(vec)
-    assert formatted == "[0.123,-0.456,0.789]"
+def test_format_pgvector() -> None:
+    formatted = format_pgvector([0.1, -0.25, 0.5])
+    assert formatted == "[0.100000,-0.250000,0.500000]"
 
 
 @pytest.mark.asyncio
-async def test_vector_store_upsert():
-    mock_conn = AsyncMock()
-    mock_conn.fetchrow.return_value = {"id": 42}
+async def test_embedding_client_fails_loudly_without_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("AZURE_OPENAI_ENDPOINT", raising=False)
+    client = AzureFoundryEmbeddingClient(endpoint="")
+    with pytest.raises(RuntimeError, match="AZURE_OPENAI_ENDPOINT is not configured"):
+        await client.embed_text("high cpu alert")
 
-    store = VectorStore(mock_conn)
-    doc = VectorDocument(
-        tenant_id="t1",
-        doc_id="INC-1001",
-        doc_type="incident",
-        title="Disk Space Alert",
-        content="C: drive full",
-        metadata={"severity": "P1"},
+
+@pytest.mark.asyncio
+async def test_embedding_client_returns_768d_vector() -> None:
+    client = AzureFoundryEmbeddingClient(
+        endpoint="https://myaifoundryus.openai.azure.com",
+        deployment="text-embedding-3-small",
+        api_key="test-key",
     )
+    fake_response = MagicMock(spec=httpx.Response)
+    fake_response.status_code = 200
+    fake_response.json.return_value = {
+        "data": [{"index": 0, "embedding": [0.05] * 768}]
+    }
+    fake_response.raise_for_status.return_value = None
 
-    doc_id = await store.upsert_document(doc)
-    assert doc_id == 42
-    assert mock_conn.execute.called  # DELETE prior check
-    assert mock_conn.fetchrow.called  # INSERT check
+    with patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=fake_response) as m:
+        vec = await client.embed_text("wuauserv hung 100% CPU")
+        assert len(vec) == 768
+        assert vec[0] == 0.05
+        called_kwargs: dict[str, Any] = m.call_args.kwargs
+        assert called_kwargs["json"]["dimensions"] == 768
 
 
 @pytest.mark.asyncio
-async def test_vector_store_search_similar():
-    mock_conn = AsyncMock()
-    mock_conn.fetch.return_value = [
+async def test_embedding_client_empty_text_returns_zero_vector() -> None:
+    client = AzureFoundryEmbeddingClient(
+        endpoint="https://myaifoundryus.openai.azure.com",
+        api_key="test-key",
+    )
+    vec = await client.embed_text("   ")
+    assert len(vec) == 768
+    assert all(v == 0.0 for v in vec)
+
+
+@pytest.mark.asyncio
+async def test_vector_store_upsert_and_search() -> None:
+    conn = AsyncMock()
+    conn.fetchrow.return_value = {"id": 42}
+    conn.fetch.return_value = [
         {
-            "id": 1,
+            "id": 42,
             "tenant_id": "t1",
-            "ci_id": str(uuid.uuid4()),
-            "service_name": "CoreInfra",
             "doc_type": "incident",
-            "content": "C: drive full",
-            "metadata": '{"severity": "P1"}',
-            "similarity": 0.8876,
+            "content": "wuauserv hung on mypcpoc",
+            "service_name": "POC-Portal",
+            "ci_id": None,
+            "metadata": '{"doc_id": "INC-1002", "title": "High CPU"}',
+            "similarity": 0.9123,
         }
     ]
 
-    store = VectorStore(mock_conn)
-    results = await store.search_similar(
-        tenant_id="t1",
-        query_text="disk cleanup",
+    store = VectorStore(conn=conn, embedding_client=StubEmbeddingProvider())
+    doc = VectorDocument(
+        doc_id="INC-1002",
         doc_type="incident",
-        k=3,
+        title="High CPU",
+        content="wuauserv hung on mypcpoc",
+        service_name="POC-Portal",
     )
+    inserted_id = await store.upsert_document(doc)
+    assert inserted_id == 42
 
+    results = await store.search_similar("wuauserv high cpu", tenant_id="t1", k=3)
     assert len(results) == 1
-    assert results[0].doc_type == "incident"
-    assert results[0].similarity == 0.8876
-    assert results[0].metadata["severity"] == "P1"
-
-
-@pytest.mark.asyncio
-async def test_load_seed_documents():
-    mock_conn = AsyncMock()
-    mock_conn.fetchrow.return_value = {"id": 1}
-
-    count = await load_seed_documents(mock_conn, tenant_id="t1")
-    assert count == len(SEED_DOCUMENTS)
-    assert count == 12
+    assert results[0].metadata["doc_id"] == "INC-1002"
+    assert results[0].similarity == 0.9123

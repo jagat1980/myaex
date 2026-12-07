@@ -138,7 +138,13 @@ jobs:
           kubectl wait --for=condition=complete job/apply-postgres-schema -n context-graph --timeout=120s
           echo "Stage 1: PostgreSQL tables & pgvector successfully initialized."
 
-      - name: Deploy Connector CronJobs (Azure & SolarWinds)
+      - name: Deploy Daily Neo4j CSI VolumeSnapshot CronJob
+        run: |
+          if [ -f infra/helm/neo4j/snapshot-cronjob.yaml ]; then
+            kubectl apply -f infra/helm/neo4j/snapshot-cronjob.yaml
+          fi
+
+      - name: Deploy Connector CronJobs (Azure, SolarWinds, ITSM & Azure Backup)
         run: |
           if [ -d infra/helm/connectors ]; then
             kubectl apply -f infra/helm/connectors/
@@ -160,10 +166,16 @@ jobs:
             kubectl logs job/risk-loader -n context-graph || true
           fi
 
-      - name: Deploy Context Graph FastMCP Server
+      - name: Deploy Context Graph FastMCP Server (with Immutable SHA Image Pinning)
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+          REGISTRY: crcontextgraphnonprodhf3i3.azurecr.io
         run: |
           if [ -d infra/helm/mcp ]; then
             kubectl apply -f infra/helm/mcp/
+            kubectl set image deployment/context-graph-mcp \
+              mcp-server="${REGISTRY}/context-graph-mcp:${IMAGE_TAG}" \
+              -n context-graph
             kubectl rollout status deployment/context-graph-mcp -n context-graph --timeout=180s
           fi
-          kubectl get pods,services -n context-graph
+          kubectl get pods,services,pdb,hpa -n context-graph

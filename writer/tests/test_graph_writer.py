@@ -3,7 +3,6 @@
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 import uuid
-import pytest
 from connectors.common.models import NormalisedRelation
 from resolver.models import ResolvedEntity
 from writer.graph_writer import TemporalGraphWriter, clean_attributes

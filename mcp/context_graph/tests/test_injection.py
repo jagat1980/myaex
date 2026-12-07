@@ -6,7 +6,6 @@ Verifies that:
    strictly as parameter values ($ci, $uid) and never as executable Cypher clauses.
 """
 
-from typing import Any, Dict
 import pytest
 from pydantic import ValidationError
 

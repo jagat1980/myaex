@@ -1,0 +1,92 @@
+# ==============================================================================
+# Cost-Optimized Prod v1 DR: Daily Azure Disk CSI VolumeSnapshot for Neo4j PVC
+# Retains the 7 most recent daily snapshots for fast point-in-time recovery.
+# ==============================================================================
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: neo4j-snapshot-manager
+  namespace: context-graph
+rules:
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshots"]
+    verbs: ["get", "list", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: neo4j-snapshot-manager-binding
+  namespace: context-graph
+subjects:
+  - kind: ServiceAccount
+    name: context-graph-sa
+    namespace: context-graph
+roleRef:
+  kind: Role
+  name: neo4j-snapshot-manager
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: neo4j-daily-volume-snapshot
+  namespace: context-graph
+  labels:
+    app: neo4j-backup-snapshot
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: neo4j-backup-snapshot
+        spec:
+          serviceAccountName: context-graph-sa
+          restartPolicy: OnFailure
+          containers:
+            - name: snapshotter
+              image: bitnami/kubectl:1.30
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  PVC_NAME=$(kubectl get pvc -n context-graph -l app=context-graph -o jsonpath='{.items[0].metadata.name}')
+                  SNAP_NAME="neo4j-data-$(date -u +%Y%m%d-%H%M%S)"
+                  echo "Creating CSI VolumeSnapshot ${SNAP_NAME} for PVC ${PVC_NAME}..."
+                  cat <<EOF | kubectl apply -f -
+                  apiVersion: snapshot.storage.k8s.io/v1
+                  kind: VolumeSnapshot
+                  metadata:
+                    name: ${SNAP_NAME}
+                    namespace: context-graph
+                    labels:
+                      app: context-graph
+                      backup-tier: daily
+                  spec:
+                    volumeSnapshotClassName: csi-azuredisk-vsc
+                    source:
+                      persistentVolumeClaimName: ${PVC_NAME}
+                  EOF
+                  # Prune snapshots older than 7 most recent
+                  OLD_SNAPS=$(kubectl get volumesnapshot -n context-graph -l backup-tier=daily --sort-by=.metadata.creationTimestamp -o jsonpath='{.items[*].metadata.name}' | tr ' ' '\n' | head -n -7 || true)
+                  for s in ${OLD_SNAPS}; do
+                    echo "Pruning expired snapshot ${s}..."
+                    kubectl delete volumesnapshot "${s}" -n context-graph --ignore-not-found=true
+                  done
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 10001
+                capabilities:
+                  drop:
+                    - ALL

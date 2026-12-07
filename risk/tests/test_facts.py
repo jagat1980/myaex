@@ -6,7 +6,7 @@ Target: 100% test coverage for risk/facts.py.
 from unittest.mock import MagicMock
 import pytest
 from risk.facts import compute_ci_risk, evaluate_autonomy_tier
-from risk.models import AutonomyTier, BlastRadius, RiskFacts
+from risk.models import ActionRiskClass, AutonomyTier, BlastRadius, RiskFacts
 
 
 @pytest.fixture
@@ -199,3 +199,48 @@ def test_compute_ci_risk_tier1_detection():
     assert facts.is_tier1 is True
     assert facts.backup_healthy is False
     assert facts.autonomy_tier == AutonomyTier.L0
+
+
+# --- Action-Aware Autonomy Tests ---
+
+def test_low_risk_action_allows_l2_without_backup(clean_facts):
+    clean_facts.backup_healthy = False
+    clean_facts.restore_point_age_hours = None
+    tier, reasons = evaluate_autonomy_tier(
+        clean_facts,
+        action_risk=ActionRiskClass.LOW_RISK,
+    )
+    assert tier == AutonomyTier.L2
+    assert "All safety invariants satisfied" in reasons[0]
+
+
+def test_medium_risk_action_still_gates_l1_on_stale_telemetry(clean_facts):
+    clean_facts.backup_healthy = False
+    clean_facts.is_stale = True
+    tier, reasons = evaluate_autonomy_tier(
+        clean_facts,
+        action_risk=ActionRiskClass.MEDIUM_RISK,
+    )
+    assert tier == AutonomyTier.L1
+    assert any("telemetry data is stale" in r for r in reasons)
+
+
+def test_low_risk_action_still_hard_blocks_l0_on_tier1(clean_facts):
+    clean_facts.is_tier1 = True
+    tier, reasons = evaluate_autonomy_tier(
+        clean_facts,
+        action_risk=ActionRiskClass.LOW_RISK,
+    )
+    assert tier == AutonomyTier.L0
+    assert any("Tier 1 mission-critical" in r for r in reasons)
+
+
+def test_high_risk_action_blocks_l0_when_backup_missing(clean_facts):
+    clean_facts.backup_healthy = False
+    clean_facts.restore_point_age_hours = None
+    tier, reasons = evaluate_autonomy_tier(
+        clean_facts,
+        action_risk=ActionRiskClass.HIGH_RISK,
+    )
+    assert tier == AutonomyTier.L0
+    assert any("exceeds RPO (missing)" in r for r in reasons)

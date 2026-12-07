@@ -4,11 +4,9 @@ Hard Safety Rule 5: Zero dynamic/LLM-generated Cypher. Read transactions only.
 Deterministic autonomy mapping: L0 (Manual), L1 (Approval), L2 (Full Autonomy).
 """
 
-from datetime import datetime, timezone
 import logging
-from typing import Any
 from neo4j import Driver
-from risk.models import AutonomyTier, BlastRadius, RiskFacts
+from risk.models import ActionRiskClass, AutonomyTier, BlastRadius, RiskFacts
 
 logger = logging.getLogger("risk.facts")
 
@@ -17,9 +15,16 @@ def evaluate_autonomy_tier(
     facts: RiskFacts,
     min_confidence_for_auto: float = 0.90,
     max_blast_radius_services: int = 2,
+    action_risk: ActionRiskClass = ActionRiskClass.HIGH_RISK,
 ) -> tuple[AutonomyTier, list[str]]:
     """Pure, deterministic autonomy tier evaluator strictly following signed-off policy.
-    
+
+    Action-aware behavior:
+    - HIGH_RISK (default, backward-compatible): requires healthy backup within RPO; otherwise L0.
+    - LOW_RISK / MEDIUM_RISK: reversible or service-scoped actions do not require a backup
+      restore point to pass the L0 gate, while still enforcing Tier-1, freeze, blast radius,
+      staleness, confidence, and anti-flapping/active-change invariants.
+
     Returns (AutonomyTier, list of reasons).
     """
     l0_reasons: list[str] = []
@@ -32,8 +37,12 @@ def evaluate_autonomy_tier(
     if facts.has_active_freeze:
         l0_reasons.append("Active change freeze window prohibits all automated remediation.")
 
-    if not facts.backup_healthy:
-        age_str = f"{facts.restore_point_age_hours:.1f}h" if facts.restore_point_age_hours is not None else "missing"
+    if action_risk == ActionRiskClass.HIGH_RISK and not facts.backup_healthy:
+        age_str = (
+            f"{facts.restore_point_age_hours:.1f}h"
+            if facts.restore_point_age_hours is not None
+            else "missing"
+        )
         l0_reasons.append(f"Backup restore point is unhealthy or exceeds RPO ({age_str}).")
 
     if facts.blast_radius.downstream_service_count > 5:
@@ -110,6 +119,7 @@ def compute_ci_risk(
     tenant_id: str = "t1",
     rpo_hours: int = 24,
     min_confidence_for_auto: float = 0.90,
+    action_risk: ActionRiskClass = ActionRiskClass.HIGH_RISK,
 ) -> RiskFacts:
     """Extract graph facts and compute the deterministic autonomy tier for a CI."""
     with driver.session() as session:
@@ -191,6 +201,7 @@ def compute_ci_risk(
     tier, reasons = evaluate_autonomy_tier(
         facts=facts,
         min_confidence_for_auto=min_confidence_for_auto,
+        action_risk=action_risk,
     )
     facts.autonomy_tier = tier
     facts.autonomy_reasons = reasons

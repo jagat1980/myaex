@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import pytest
 import httpx
 from connectors.solarwinds.extract import extract_solarwinds_host
-from connectors.solarwinds.client import SolarWindsSaaSClient, SolarWindsReadOnlyTransport
+from connectors.solarwinds.client import SolarWindsReadOnlyTransport
 
 
 @pytest.fixture

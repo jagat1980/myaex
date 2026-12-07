@@ -1,0 +1,23 @@
+# Example Production Variables for Cost-Optimized Prod v1 (Phase 3)
+# Copy to prod.tfvars (gitignored) and populate real values before terraform plan.
+
+environment = "prod"
+location    = "uksouth"
+
+# Enables Postgres GP Zone-Redundant HA (GP_Standard_D2ds_v4) + APIM Standard_1
+enable_prod_ha    = true
+enable_apim       = true
+enable_entra_apps = true
+
+# Optional: flip to true and provide IBM Cloud NAT egress IPs when onboarding BigFix AEX
+enable_ibm_aex_app          = false
+allowed_external_client_ips = []
+
+apim_publisher_email = "cloudops@internal.net"
+
+tags = {
+  Project     = "context-graph"
+  Environment = "production"
+  ManagedBy   = "terraform"
+  Stage       = "prod-v1"
+}

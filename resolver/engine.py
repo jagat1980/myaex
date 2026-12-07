@@ -6,7 +6,16 @@ from typing import Any
 import uuid
 import asyncpg
 from connectors.azure.extract import build_nic_index, map_vm_to_normalised_record
+from connectors.azure_backup.extract import map_protected_vm_to_record
+from connectors.azure_backup.models import AzureBackupProtectedVM
 from connectors.common.models import NormalisedRecord
+from connectors.itsm.extract import (
+    extract_assignment_group,
+    extract_business_service,
+    extract_change_request,
+    extract_incident_and_vector,
+    extract_server_ci,
+)
 from connectors.solarwinds.extract import extract_solarwinds_host
 from resolver.matcher import EntityMatcher
 from resolver.models import ResolutionResult, ResolvedEntity
@@ -56,6 +65,37 @@ class ResolutionEngine:
                 observed_at=observed_at,
             )
             return record
+
+        elif source_system == "itsm":
+            table = str(payload.get("table", ""))
+            raw_item = payload.get("record", payload)
+            if not isinstance(raw_item, dict):
+                return None
+            if table == "cmdb_ci_server":
+                return extract_server_ci(raw_item, self.tenant_id, observed_at)
+            if table == "cmdb_ci_service":
+                return extract_business_service(raw_item, self.tenant_id, observed_at)
+            if table == "sys_user_group":
+                return extract_assignment_group(raw_item, self.tenant_id, observed_at)
+            if table == "change_request":
+                return extract_change_request(raw_item, self.tenant_id, observed_at)
+            if table == "incident":
+                rec, _ = extract_incident_and_vector(raw_item, self.tenant_id, observed_at)
+                return rec
+            return None
+
+        elif source_system == "azure_backup":
+            try:
+                item = AzureBackupProtectedVM.model_validate(payload)
+                rec, _ = map_protected_vm_to_record(
+                    item=item,
+                    tenant_id=self.tenant_id,
+                    observed_at=observed_at,
+                )
+                return rec
+            except Exception as exc:
+                logger.warning("Failed to parse azure_backup raw record: %s", exc)
+                return None
 
         return None
 

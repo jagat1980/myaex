@@ -15,6 +15,14 @@ class AutonomyTier(str, Enum):
     L2 = "L2"  # Full autonomy. Agentic action executes automatically without a human gate.
 
 
+class ActionRiskClass(str, Enum):
+    """Risk classification of the candidate remediation action."""
+
+    LOW_RISK = "LOW_RISK"        # Reversible / non-destructive (e.g. log cleanup, wuauserv restart)
+    MEDIUM_RISK = "MEDIUM_RISK"  # Service-impacting (e.g. IIS W3SVC restart, app pool recycle)
+    HIGH_RISK = "HIGH_RISK"      # Destructive / OS reboot / patch rollback (requires RPO backup)
+
+
 class BlastRadius(BaseModel):
     """Downstream dependency footprint from graph traversal."""
 

@@ -88,11 +88,15 @@ ON CREATE SET
     c.stale = false,
     c.source_system = $source_system,
     c.last_seen = datetime($now),
-    c.created_at = datetime($now)
+    c.created_at = datetime($now),
+    c.backup_healthy = $backup_healthy,
+    c.restore_point_age_hours = $restore_point_age_hours
 ON MATCH SET
     c.tier = $tier,
     c.type = coalesce(c.type, $ci_type),
-    c.last_seen = datetime($now)
+    c.last_seen = datetime($now),
+    c.backup_healthy = $backup_healthy,
+    c.restore_point_age_hours = $restore_point_age_hours
 WITH c
 MERGE (s:BusinessService {tenant_id: $tenant_id, name: $service})
 ON CREATE SET s.tier = $tier, s.source_system = 'itsm', s.last_seen = datetime($now)
@@ -222,6 +226,9 @@ async def seed_neo4j() -> int:
                 "aks-contextgraph-nonprod", "psql-contextgraph-nonprod-hf3i3", "kv-cg-nonprod-hf3i3"
             ] else "itsm"
 
+            backup_healthy = ci_name == "mypcpoc"
+            restore_point_age_hours = 4.0 if ci_name == "mypcpoc" else None
+
             await session.run(
                 CYPHER_SEED_CI,
                 uid=uid,
@@ -233,6 +240,8 @@ async def seed_neo4j() -> int:
                 now=now_iso,
                 service=service,
                 owner=owner,
+                backup_healthy=backup_healthy,
+                restore_point_age_hours=restore_point_age_hours,
             )
             seeded_count += 1
 

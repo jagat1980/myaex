@@ -125,3 +125,146 @@ MATCH (c:CI {tenant_id: $tenant_id})
 OPTIONAL MATCH (c)-[r]->()
 RETURN count(DISTINCT c) AS node_count, count(r) AS edge_count
 """
+
+UPSERT_BUSINESS_SERVICES_BATCH = """
+UNWIND $batch AS item
+MERGE (s:BusinessService {uid: item.uid})
+ON CREATE SET
+  s.tenant_id = item.tenant_id,
+  s.name = item.name,
+  s.tier = item.tier,
+  s.source_system = item.source_system,
+  s.source_id = item.source_id,
+  s.valid_from = datetime(item.observed_at),
+  s.valid_to = null,
+  s.last_seen = datetime(item.last_seen),
+  s.confidence = item.confidence
+ON MATCH SET
+  s.name = coalesce(item.name, s.name),
+  s.tier = coalesce(item.tier, s.tier),
+  s.last_seen = datetime(item.last_seen)
+"""
+
+UPSERT_ASSIGNMENT_GROUPS_BATCH = """
+UNWIND $batch AS item
+MERGE (g:AssignmentGroup {uid: item.uid})
+ON CREATE SET
+  g.tenant_id = item.tenant_id,
+  g.name = item.name,
+  g.escalation_channel = item.escalation_channel,
+  g.source_system = item.source_system,
+  g.source_id = item.source_id,
+  g.valid_from = datetime(item.observed_at),
+  g.valid_to = null,
+  g.last_seen = datetime(item.last_seen),
+  g.confidence = item.confidence
+ON MATCH SET
+  g.name = coalesce(item.name, g.name),
+  g.escalation_channel = coalesce(item.escalation_channel, g.escalation_channel),
+  g.last_seen = datetime(item.last_seen)
+"""
+
+UPSERT_CHANGES_BATCH = """
+UNWIND $batch AS item
+MERGE (ch:Change {uid: item.uid})
+ON CREATE SET
+  ch.tenant_id = item.tenant_id,
+  ch.name = item.name,
+  ch.title = item.title,
+  ch.type = item.type,
+  ch.state = item.state,
+  ch.start_time = item.start_time,
+  ch.source_system = item.source_system,
+  ch.source_id = item.source_id,
+  ch.valid_from = datetime(item.observed_at),
+  ch.valid_to = null,
+  ch.last_seen = datetime(item.last_seen),
+  ch.confidence = item.confidence
+ON MATCH SET
+  ch.state = coalesce(item.state, ch.state),
+  ch.last_seen = datetime(item.last_seen)
+WITH ch, item
+OPTIONAL MATCH (c:CI {tenant_id: item.tenant_id})
+WHERE (item.ci_name IS NOT NULL AND c.name = item.ci_name)
+   OR (item.ci_sys_id IS NOT NULL AND c.itsm_sys_id = item.ci_sys_id)
+FOREACH (_ IN CASE WHEN c IS NOT NULL THEN [1] ELSE [] END |
+  MERGE (c)-[r:CHANGED_BY]->(ch)
+  SET r.last_seen = datetime(item.last_seen),
+      r.source_system = item.source_system,
+      c.has_active_change = CASE WHEN item.is_active THEN true ELSE coalesce(c.has_active_change, false) END,
+      c.has_active_freeze = CASE WHEN item.is_freeze THEN true ELSE coalesce(c.has_active_freeze, false) END
+)
+"""
+
+UPSERT_INCIDENTS_BATCH = """
+UNWIND $batch AS item
+MERGE (inc:Incident {uid: item.uid})
+ON CREATE SET
+  inc.tenant_id = item.tenant_id,
+  inc.name = item.name,
+  inc.title = item.title,
+  inc.severity = item.severity,
+  inc.state = item.state,
+  inc.created_at = item.created_at,
+  inc.source_system = item.source_system,
+  inc.source_id = item.source_id,
+  inc.valid_from = datetime(item.observed_at),
+  inc.valid_to = null,
+  inc.last_seen = datetime(item.last_seen),
+  inc.confidence = item.confidence
+ON MATCH SET
+  inc.state = coalesce(item.state, inc.state),
+  inc.last_seen = datetime(item.last_seen)
+WITH inc, item
+OPTIONAL MATCH (c:CI {tenant_id: item.tenant_id})
+WHERE (item.ci_name IS NOT NULL AND c.name = item.ci_name)
+   OR (item.ci_sys_id IS NOT NULL AND c.itsm_sys_id = item.ci_sys_id)
+FOREACH (_ IN CASE WHEN c IS NOT NULL THEN [1] ELSE [] END |
+  MERGE (inc)-[r:RAISED_ON]->(c)
+  SET r.last_seen = datetime(item.last_seen),
+      r.source_system = item.source_system
+)
+"""
+
+UPSERT_BACKUP_JOBS_BATCH = """
+UNWIND $batch AS item
+MERGE (b:BackupJob {uid: item.uid})
+ON CREATE SET
+  b.tenant_id = item.tenant_id,
+  b.name = item.name,
+  b.vault_name = item.vault_name,
+  b.last_backup_status = item.last_backup_status,
+  b.last_success = item.last_backup_time,
+  b.source_system = item.source_system,
+  b.source_id = item.source_id,
+  b.valid_from = datetime(item.observed_at),
+  b.valid_to = null,
+  b.last_seen = datetime(item.last_seen),
+  b.confidence = item.confidence
+ON MATCH SET
+  b.last_backup_status = item.last_backup_status,
+  b.last_success = item.last_backup_time,
+  b.last_seen = datetime(item.last_seen)
+WITH b, item
+FOREACH (_ IN CASE WHEN item.latest_recovery_point IS NOT NULL THEN [1] ELSE [] END |
+  MERGE (rp:RestorePoint {uid: item.uid + ':' + item.latest_recovery_point})
+  SET rp.tenant_id = item.tenant_id,
+      rp.timestamp = item.latest_recovery_point,
+      rp.source_system = item.source_system,
+      rp.last_seen = datetime(item.last_seen)
+  MERGE (b)-[hrp:HAS_RESTORE_POINT]->(rp)
+  SET hrp.last_seen = datetime(item.last_seen),
+      hrp.source_system = item.source_system
+)
+WITH b, item
+OPTIONAL MATCH (c:CI {tenant_id: item.tenant_id})
+WHERE (item.target_vm_name IS NOT NULL AND toLower(c.name) = toLower(item.target_vm_name))
+   OR (item.target_vm_id IS NOT NULL AND toLower(c.cloud_id) = toLower(item.target_vm_id))
+FOREACH (_ IN CASE WHEN c IS NOT NULL THEN [1] ELSE [] END |
+  MERGE (c)-[pb:PROTECTED_BY]->(b)
+  SET pb.last_seen = datetime(item.last_seen),
+      pb.source_system = item.source_system,
+      c.backup_healthy = item.backup_healthy,
+      c.restore_point_age_hours = item.restore_point_age_hours
+)
+"""

@@ -8,25 +8,23 @@ Enforces Hard Safety Rules 4, 5, and 6:
 - tenant_id derived strictly from authenticated Bearer token (Rule 6)
 """
 
-from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
 import logging
 import os
-import sys
 import time
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, Dict, Optional
 import asyncpg
 from fastmcp import FastMCP
 from neo4j import AsyncDriver, AsyncGraphDatabase
 from starlette.applications import Starlette
-from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from context_graph.audit import record_audit_log, set_audit_pool
 from context_graph.auth import BearerAuthMiddleware, get_current_actor, get_current_tenant
+from context_graph.telemetry import trace_mcp_tool
 from context_graph.models import (
     BackupStatusInput,
     BlastRadiusInput,
@@ -153,8 +151,11 @@ async def get_ci_context(ci: str) -> Dict[str, Any]:
     driver = get_neo4j_driver()
 
     t0 = time.perf_counter()
-    result = await execute_get_ci_context(driver=driver, tenant_id=tenant_id, ci=validated.ci)
-    latency_ms = (time.perf_counter() - t0) * 1000.0
+    with trace_mcp_tool("get_ci_context", tenant_id=tenant_id, actor=actor, target_ci=validated.ci) as span:
+        result = await execute_get_ci_context(driver=driver, tenant_id=tenant_id, ci=validated.ci)
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        span.set_attribute("mcp.tool.latency_ms", round(latency_ms, 2))
+        span.set_attribute("context_graph.ci_found", bool(result.get("found")))
 
     await record_audit_log(
         tenant_id=tenant_id,

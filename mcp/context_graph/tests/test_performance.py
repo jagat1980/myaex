@@ -9,9 +9,7 @@ import pytest
 
 from context_graph.auth import tenant_context
 from context_graph.server import (
-    blast_radius,
     get_ci_context,
-    owner_and_route,
     set_neo4j_driver,
 )
 from context_graph.tests.conftest import MockDriver, MockTransaction

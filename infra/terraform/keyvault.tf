@@ -76,6 +76,10 @@ resource "azurerm_key_vault_secret" "itsm_credentials" {
   content_type = "text/plain"
   key_vault_id = azurerm_key_vault.kv.id
   depends_on   = [azurerm_role_assignment.deployer_kv_secrets_officer]
+
+  lifecycle {
+    ignore_changes = [value, content_type]
+  }
 }
 
 # tfsec:ignore:azure-keyvault-ensure-secret-expiry Managed external credential
@@ -85,6 +89,10 @@ resource "azurerm_key_vault_secret" "solarwinds_credentials" {
   content_type = "text/plain"
   key_vault_id = azurerm_key_vault.kv.id
   depends_on   = [azurerm_role_assignment.deployer_kv_secrets_officer]
+
+  lifecycle {
+    ignore_changes = [value, content_type]
+  }
 }
 
 # tfsec:ignore:azure-keyvault-ensure-secret-expiry Managed external credential
@@ -94,6 +102,10 @@ resource "azurerm_key_vault_secret" "azure_credentials" {
   content_type = "text/plain"
   key_vault_id = azurerm_key_vault.kv.id
   depends_on   = [azurerm_role_assignment.deployer_kv_secrets_officer]
+
+  lifecycle {
+    ignore_changes = [value, content_type]
+  }
 }
 
 # tfsec:ignore:azure-keyvault-ensure-secret-expiry Managed external credential
@@ -103,6 +115,10 @@ resource "azurerm_key_vault_secret" "bigfix_credentials" {
   content_type = "text/plain"
   key_vault_id = azurerm_key_vault.kv.id
   depends_on   = [azurerm_role_assignment.deployer_kv_secrets_officer]
+
+  lifecycle {
+    ignore_changes = [value, content_type]
+  }
 }
 
 # tfsec:ignore:azure-keyvault-ensure-secret-expiry Managed external credential
@@ -112,6 +128,10 @@ resource "azurerm_key_vault_secret" "veeam_credentials" {
   content_type = "text/plain"
   key_vault_id = azurerm_key_vault.kv.id
   depends_on   = [azurerm_role_assignment.deployer_kv_secrets_officer]
+
+  lifecycle {
+    ignore_changes = [value, content_type]
+  }
 }
 
 # tfsec:ignore:azure-keyvault-ensure-secret-expiry Managed external credential
@@ -121,4 +141,21 @@ resource "azurerm_key_vault_secret" "mcp_auth_token" {
   content_type = "text/plain"
   key_vault_id = azurerm_key_vault.kv.id
   depends_on   = [azurerm_role_assignment.deployer_kv_secrets_officer]
+
+  lifecycle {
+    ignore_changes = [value, content_type]
+  }
+}
+
+# tfsec:ignore:azure-keyvault-ensure-secret-expiry Managed external credential
+resource "azurerm_key_vault_secret" "awx_credentials" {
+  name         = "awx-credentials"
+  value        = "PLACEHOLDER_SET_IN_KEYVAULT"
+  content_type = "application/json"
+  key_vault_id = azurerm_key_vault.kv.id
+  depends_on   = [azurerm_role_assignment.deployer_kv_secrets_officer]
+
+  lifecycle {
+    ignore_changes = [value, content_type]
+  }
 }

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import logging
 from typing import Any
 import uuid
-from neo4j import Driver, ManagedTransaction
+from neo4j import Driver
 from resolver.models import ResolvedEntity
 from writer.cypher import (
     UPSERT_NODES_BATCH,
@@ -12,6 +12,11 @@ from writer.cypher import (
     SET_HOST_LABELS,
     UPSERT_RELATIONS_CONNECTS_TO,
     UPSERT_RELATIONS_DEPENDS_ON,
+    UPSERT_BUSINESS_SERVICES_BATCH,
+    UPSERT_ASSIGNMENT_GROUPS_BATCH,
+    UPSERT_CHANGES_BATCH,
+    UPSERT_INCIDENTS_BATCH,
+    UPSERT_BACKUP_JOBS_BATCH,
     CLOSE_STALE_EDGES,
     COUNT_NODES_AND_EDGES,
 )
@@ -69,10 +74,15 @@ class TemporalGraphWriter:
             logger.info("No entities to write to graph.")
             return {"nodes": 0, "edges": 0, "edges_closed": 0}
 
-        # 1. Prepare node payloads
+        # 1. Prepare node payloads (infrastructure CIs vs domain entities)
         node_batch: list[dict[str, Any]] = []
         vm_uids: list[str] = []
         host_uids: list[str] = []
+        service_batch: list[dict[str, Any]] = []
+        group_batch: list[dict[str, Any]] = []
+        change_batch: list[dict[str, Any]] = []
+        incident_batch: list[dict[str, Any]] = []
+        backup_batch: list[dict[str, Any]] = []
 
         connects_to_batch: list[dict[str, Any]] = []
         depends_on_batch: list[dict[str, Any]] = []
@@ -80,6 +90,107 @@ class TemporalGraphWriter:
 
         for entity in entities:
             observed_str = entity.observed_at.isoformat()
+            kind_lower = entity.kind.lower()
+
+            if kind_lower == "businessservice":
+                service_batch.append(
+                    {
+                        "uid": entity.uid,
+                        "tenant_id": entity.tenant_id,
+                        "name": entity.canonical_name,
+                        "tier": entity.attributes.get("tier", "Standard"),
+                        "source_system": entity.source_system,
+                        "source_id": entity.source_id,
+                        "confidence": entity.confidence,
+                        "last_seen": sync_str,
+                        "observed_at": observed_str,
+                    }
+                )
+                continue
+
+            if kind_lower == "assignmentgroup":
+                group_batch.append(
+                    {
+                        "uid": entity.uid,
+                        "tenant_id": entity.tenant_id,
+                        "name": entity.canonical_name,
+                        "escalation_channel": entity.attributes.get("escalation_channel"),
+                        "source_system": entity.source_system,
+                        "source_id": entity.source_id,
+                        "confidence": entity.confidence,
+                        "last_seen": sync_str,
+                        "observed_at": observed_str,
+                    }
+                )
+                continue
+
+            if kind_lower == "change":
+                change_batch.append(
+                    {
+                        "uid": entity.uid,
+                        "tenant_id": entity.tenant_id,
+                        "name": entity.canonical_name,
+                        "title": entity.attributes.get("title", entity.canonical_name),
+                        "type": entity.attributes.get("type", "Normal"),
+                        "state": entity.attributes.get("state", "New"),
+                        "start_time": entity.attributes.get("start_time"),
+                        "is_active": bool(entity.attributes.get("is_active", False)),
+                        "is_freeze": bool(entity.attributes.get("is_freeze", False)),
+                        "ci_name": entity.attributes.get("ci_name"),
+                        "ci_sys_id": entity.attributes.get("ci_sys_id"),
+                        "source_system": entity.source_system,
+                        "source_id": entity.source_id,
+                        "confidence": entity.confidence,
+                        "last_seen": sync_str,
+                        "observed_at": observed_str,
+                    }
+                )
+                continue
+
+            if kind_lower == "incident":
+                incident_batch.append(
+                    {
+                        "uid": entity.uid,
+                        "tenant_id": entity.tenant_id,
+                        "name": entity.canonical_name,
+                        "title": entity.attributes.get("title", entity.canonical_name),
+                        "severity": entity.attributes.get("severity", "P3"),
+                        "state": entity.attributes.get("state", "Open"),
+                        "created_at": entity.attributes.get("created_at"),
+                        "ci_name": entity.attributes.get("ci_name"),
+                        "ci_sys_id": entity.attributes.get("ci_sys_id"),
+                        "source_system": entity.source_system,
+                        "source_id": entity.source_id,
+                        "confidence": entity.confidence,
+                        "last_seen": sync_str,
+                        "observed_at": observed_str,
+                    }
+                )
+                continue
+
+            if kind_lower == "backupjob":
+                backup_batch.append(
+                    {
+                        "uid": entity.uid,
+                        "tenant_id": entity.tenant_id,
+                        "name": entity.canonical_name,
+                        "vault_name": entity.attributes.get("vault_name"),
+                        "last_backup_status": entity.attributes.get("last_backup_status"),
+                        "last_backup_time": entity.attributes.get("last_backup_time"),
+                        "latest_recovery_point": entity.attributes.get("latest_recovery_point"),
+                        "target_vm_name": entity.attributes.get("target_vm_name"),
+                        "target_vm_id": entity.attributes.get("target_vm_id"),
+                        "backup_healthy": bool(entity.attributes.get("backup_healthy", False)),
+                        "restore_point_age_hours": entity.attributes.get("restore_point_age_hours"),
+                        "source_system": entity.source_system,
+                        "source_id": entity.source_id,
+                        "confidence": entity.confidence,
+                        "last_seen": sync_str,
+                        "observed_at": observed_str,
+                    }
+                )
+                continue
+
             node_dict = {
                 "uid": entity.uid,
                 "tenant_id": entity.tenant_id,
@@ -140,6 +251,20 @@ class TemporalGraphWriter:
                 session.execute_write(lambda tx: tx.run(SET_VM_LABELS, uids=vm_uids))
             if host_uids:
                 session.execute_write(lambda tx: tx.run(SET_HOST_LABELS, uids=host_uids))
+
+            # 2b. Upsert ITSM & Backup domain entities (BusinessService, AssignmentGroup, Change, Incident, BackupJob)
+            domain_batches = [
+                (service_batch, UPSERT_BUSINESS_SERVICES_BATCH),
+                (group_batch, UPSERT_ASSIGNMENT_GROUPS_BATCH),
+                (change_batch, UPSERT_CHANGES_BATCH),
+                (incident_batch, UPSERT_INCIDENTS_BATCH),
+                (backup_batch, UPSERT_BACKUP_JOBS_BATCH),
+            ]
+            for batch_items, cypher_query in domain_batches:
+                for i in range(0, len(batch_items), self.batch_size):
+                    chunk = batch_items[i : i + self.batch_size]
+                    session.execute_write(lambda tx, q=cypher_query, c=chunk: tx.run(q, batch=c))
+                    nodes_written += len(chunk)
 
             # 3. Execute edge batch upserts
             edges_written = 0

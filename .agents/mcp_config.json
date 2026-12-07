@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "context-graph": {
+      "command": "python",
+      "args": [
+        "c:/myailearn/projects/AEX/mcp/bridge.py"
+      ],
+      "env": {
+        "PYTHONPATH": "c:/myailearn/projects/AEX",
+        "MCP_URL": "http://127.0.0.1:3001/mcp"
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+# Internal-only Azure Load Balancer in snet-aks for VNet-integrated APIM backend routing.
+# Strictly preserves Hard Safety Rule 4 (zero public IP / zero public Ingress).
+apiVersion: v1
+kind: Service
+metadata:
+  name: context-graph-mcp-internal
+  namespace: context-graph
+  labels:
+    app: context-graph-mcp
+  annotations:
+    service.beta.kubernetes.io/azure-load-balancer-internal: "true"
+    service.beta.kubernetes.io/azure-load-balancer-internal-subnet: "snet-aks"
+spec:
+  type: LoadBalancer
+  loadBalancerIP: 10.240.0.50
+  ports:
+    - port: 3001
+      targetPort: 3001
+      protocol: TCP
+      name: http-mcp
+  selector:
+    app: context-graph-mcp
