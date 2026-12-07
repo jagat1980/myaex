@@ -1,0 +1,4 @@
+name,os,ip_address,environment,object_id,support_group,operational_status
+mypcpoc,Windows Server 2019 Datacenter,10.0.0.4,non-production,46e8ff7b-80fb-493d-a3c4-613feafb4177,CloudOps-Windows,Operational
+ubuntu,Linux Ubuntu,10.0.0.6,non-production,3f63a065-dd85-47dd-aace-89c33cb834d4,CloudOps-Linux,Operational
+vm-drift-test,Linux Ubuntu,10.0.1.4,non-production,77f89f59-fc54-4aa2-8b3b-e45de84cc818,SecOps,Operational

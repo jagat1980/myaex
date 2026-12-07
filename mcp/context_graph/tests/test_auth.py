@@ -67,7 +67,7 @@ def test_healthz_unauthenticated(client: TestClient) -> None:
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "healthy"
-    assert data["tools_registered"] == 6
+    assert data["tools_registered"] == 7
 
 
 def test_mcp_missing_authorization_header(client: TestClient) -> None:

@@ -29,6 +29,7 @@ from context_graph.models import (
     BackupStatusInput,
     BlastRadiusInput,
     GetCIContextInput,
+    ListCIsInput,
     OwnerAndRouteInput,
     RecentChangesInput,
     SimilarIncidentsInput,
@@ -36,6 +37,7 @@ from context_graph.models import (
 from context_graph.tools.backup_status import execute_backup_status
 from context_graph.tools.blast_radius import execute_blast_radius
 from context_graph.tools.ci_context import execute_get_ci_context
+from context_graph.tools.list_cis import execute_list_cis
 from context_graph.tools.owner_and_route import execute_owner_and_route
 from context_graph.tools.recent_changes import execute_recent_changes
 from context_graph.tools.similar_incidents import execute_similar_incidents
@@ -361,6 +363,53 @@ async def owner_and_route(ci: str) -> Dict[str, Any]:
 
 
 # ==============================================================================
+# Tool 7: list_cis
+# ==============================================================================
+@mcp_server.tool()
+async def list_cis(
+    source_system: Optional[str] = None,
+    ci_type: Optional[str] = None,
+    limit: int = 50,
+) -> Dict[str, Any]:
+    """List Configuration Items registered in the estate context graph for the authenticated
+    tenant, optionally filtered by source_system (e.g. 'itsm', 'azure', 'solarwinds') or
+    ci_type (e.g. 'VM', 'Host', 'Database').
+
+    WHEN TO USE:
+    Call to discover registered CIs in the estate or enumerate servers synced from ServiceNow,
+    Azure, or SolarWinds. Returns compact JSON bounded to <= 100 items.
+    """
+    validated = ListCIsInput(source_system=source_system, ci_type=ci_type, limit=limit)
+    tenant_id = get_current_tenant()
+    actor = get_current_actor()
+    driver = get_neo4j_driver()
+
+    t0 = time.perf_counter()
+    with trace_mcp_tool("list_cis", tenant_id=tenant_id, actor=actor) as span:
+        result = await execute_list_cis(
+            driver=driver,
+            tenant_id=tenant_id,
+            source_system=validated.source_system,
+            ci_type=validated.ci_type,
+            limit=validated.limit,
+        )
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        span.set_attribute("mcp.tool.latency_ms", round(latency_ms, 2))
+        span.set_attribute("context_graph.result_count", result.get("total_returned", 0))
+
+    await record_audit_log(
+        tenant_id=tenant_id,
+        actor=actor,
+        tool_name="list_cis",
+        entity_id=validated.source_system or "all",
+        args=validated.model_dump(),
+        result_count=result.get("total_returned", 0),
+        latency_ms=latency_ms,
+    )
+    return result
+
+
+# ==============================================================================
 # Starlette Application & Lifespan Assembly
 # ==============================================================================
 async def healthz(request: Request) -> JSONResponse:
@@ -370,7 +419,7 @@ async def healthz(request: Request) -> JSONResponse:
         "service": "context-graph-mcp",
         "transport": "streamable-http",
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "tools_registered": 6,
+        "tools_registered": 7,
     })
 
 

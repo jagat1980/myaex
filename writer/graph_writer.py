@@ -14,6 +14,8 @@ from writer.cypher import (
     UPSERT_RELATIONS_DEPENDS_ON,
     UPSERT_BUSINESS_SERVICES_BATCH,
     UPSERT_ASSIGNMENT_GROUPS_BATCH,
+    LINK_CI_OWNED_BY_BATCH,
+    UPSERT_CMDB_RELATIONS_BATCH,
     UPSERT_CHANGES_BATCH,
     UPSERT_INCIDENTS_BATCH,
     UPSERT_BACKUP_JOBS_BATCH,
@@ -83,6 +85,8 @@ class TemporalGraphWriter:
         change_batch: list[dict[str, Any]] = []
         incident_batch: list[dict[str, Any]] = []
         backup_batch: list[dict[str, Any]] = []
+        cmdb_rel_batch: list[dict[str, Any]] = []
+        ci_owner_links: list[dict[str, Any]] = []
 
         connects_to_batch: list[dict[str, Any]] = []
         depends_on_batch: list[dict[str, Any]] = []
@@ -92,6 +96,21 @@ class TemporalGraphWriter:
             observed_str = entity.observed_at.isoformat()
             kind_lower = entity.kind.lower()
 
+            if kind_lower == "cirelation":
+                cmdb_rel_batch.append(
+                    {
+                        "tenant_id": entity.tenant_id,
+                        "parent_sys_id": entity.attributes.get("parent_sys_id"),
+                        "parent_name": entity.attributes.get("parent_name"),
+                        "child_sys_id": entity.attributes.get("child_sys_id"),
+                        "child_name": entity.attributes.get("child_name"),
+                        "rel_type": entity.attributes.get("rel_type", "DEPENDS_ON"),
+                        "source_system": entity.source_system,
+                        "last_seen": sync_str,
+                    }
+                )
+                continue
+
             if kind_lower == "businessservice":
                 service_batch.append(
                     {
@@ -99,6 +118,8 @@ class TemporalGraphWriter:
                         "tenant_id": entity.tenant_id,
                         "name": entity.canonical_name,
                         "tier": entity.attributes.get("tier", "Standard"),
+                        "itsm_sys_id": entity.attributes.get("itsm_sys_id"),
+                        "owner_group": entity.attributes.get("owner_group"),
                         "source_system": entity.source_system,
                         "source_id": entity.source_id,
                         "confidence": entity.confidence,
@@ -114,6 +135,7 @@ class TemporalGraphWriter:
                         "uid": entity.uid,
                         "tenant_id": entity.tenant_id,
                         "name": entity.canonical_name,
+                        "itsm_sys_id": entity.attributes.get("itsm_sys_id"),
                         "escalation_channel": entity.attributes.get("escalation_channel"),
                         "source_system": entity.source_system,
                         "source_id": entity.source_id,
@@ -209,6 +231,17 @@ class TemporalGraphWriter:
             }
             node_batch.append(node_dict)
 
+            if entity.attributes.get("owner_group"):
+                ci_owner_links.append(
+                    {
+                        "uid": entity.uid,
+                        "tenant_id": entity.tenant_id,
+                        "owner_group": str(entity.attributes["owner_group"]),
+                        "source_system": entity.source_system,
+                        "last_seen": sync_str,
+                    }
+                )
+
             if entity.kind.upper() == "VM":
                 vm_uids.append(entity.uid)
             else:
@@ -252,10 +285,10 @@ class TemporalGraphWriter:
             if host_uids:
                 session.execute_write(lambda tx: tx.run(SET_HOST_LABELS, uids=host_uids))
 
-            # 2b. Upsert ITSM & Backup domain entities (BusinessService, AssignmentGroup, Change, Incident, BackupJob)
+            # 2b. Upsert ITSM & Backup domain entities (Groups first so OWNED_BY links resolve cleanly)
             domain_batches = [
-                (service_batch, UPSERT_BUSINESS_SERVICES_BATCH),
                 (group_batch, UPSERT_ASSIGNMENT_GROUPS_BATCH),
+                (service_batch, UPSERT_BUSINESS_SERVICES_BATCH),
                 (change_batch, UPSERT_CHANGES_BATCH),
                 (incident_batch, UPSERT_INCIDENTS_BATCH),
                 (backup_batch, UPSERT_BACKUP_JOBS_BATCH),
@@ -265,6 +298,14 @@ class TemporalGraphWriter:
                     chunk = batch_items[i : i + self.batch_size]
                     session.execute_write(lambda tx, q=cypher_query, c=chunk: tx.run(q, batch=c))
                     nodes_written += len(chunk)
+
+            # 2c. Link CI -> AssignmentGroup (OWNED_BY) and cmdb_rel_ci (SUPPORTS / DEPENDS_ON)
+            for i in range(0, len(ci_owner_links), self.batch_size):
+                chunk = ci_owner_links[i : i + self.batch_size]
+                session.execute_write(lambda tx, c=chunk: tx.run(LINK_CI_OWNED_BY_BATCH, batch=c))
+            for i in range(0, len(cmdb_rel_batch), self.batch_size):
+                chunk = cmdb_rel_batch[i : i + self.batch_size]
+                session.execute_write(lambda tx, c=chunk: tx.run(UPSERT_CMDB_RELATIONS_BATCH, batch=c))
 
             # 3. Execute edge batch upserts
             edges_written = 0

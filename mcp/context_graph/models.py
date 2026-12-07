@@ -15,8 +15,8 @@ class GetCIContextInput(BaseModel):
         ...,
         min_length=1,
         max_length=128,
-        pattern=r"^[a-zA-Z0-9_\-\.:/]+$",
-        description="Configuration Item identifier (canonical UUID or hostname, e.g. 'mypcpoc')",
+        pattern=r"^[a-zA-Z0-9_\-\.:/ ]+$",
+        description="Configuration Item identifier (canonical UUID or hostname, e.g. 'mypcpoc' or 'SAP AppSRV01')",
     )
 
 
@@ -26,7 +26,7 @@ class BlastRadiusInput(BaseModel):
         ...,
         min_length=1,
         max_length=128,
-        pattern=r"^[a-zA-Z0-9_\-\.:/]+$",
+        pattern=r"^[a-zA-Z0-9_\-\.:/ ]+$",
         description="Configuration Item identifier to evaluate blast radius from",
     )
     hops: int = Field(
@@ -43,7 +43,7 @@ class RecentChangesInput(BaseModel):
         ...,
         min_length=1,
         max_length=128,
-        pattern=r"^[a-zA-Z0-9_\-\.:/]+$",
+        pattern=r"^[a-zA-Z0-9_\-\.:/ ]+$",
         description="Configuration Item identifier to check for changes and incidents",
     )
     hours: int = Field(
@@ -60,7 +60,7 @@ class BackupStatusInput(BaseModel):
         ...,
         min_length=1,
         max_length=128,
-        pattern=r"^[a-zA-Z0-9_\-\.:/]+$",
+        pattern=r"^[a-zA-Z0-9_\-\.:/ ]+$",
         description="Configuration Item identifier to check backup health and RPO compliance",
     )
 
@@ -76,7 +76,7 @@ class SimilarIncidentsInput(BaseModel):
     ci: Optional[str] = Field(
         default=None,
         max_length=128,
-        pattern=r"^[a-zA-Z0-9_\-\.:/]+$",
+        pattern=r"^[a-zA-Z0-9_\-\.:/ ]+$",
         description="Optional CI identifier to correlate context",
     )
     k: int = Field(
@@ -93,6 +93,28 @@ class OwnerAndRouteInput(BaseModel):
         ...,
         min_length=1,
         max_length=128,
-        pattern=r"^[a-zA-Z0-9_\-\.:/]+$",
+        pattern=r"^[a-zA-Z0-9_\-\.:/ ]+$",
         description="Configuration Item identifier to resolve operational ownership and routing",
+    )
+
+
+class ListCIsInput(BaseModel):
+    """Input model for list_cis read-only paginated inventory tool."""
+    source_system: Optional[str] = Field(
+        default=None,
+        max_length=32,
+        pattern=r"^[a-zA-Z0-9_\-]+$",
+        description="Optional source filter (e.g. 'itsm', 'azure', 'solarwinds', 'azure_backup')",
+    )
+    ci_type: Optional[str] = Field(
+        default=None,
+        max_length=32,
+        pattern=r"^[a-zA-Z0-9_\-]+$",
+        description="Optional CI type filter (e.g. 'VM', 'Host', 'Database')",
+    )
+    limit: int = Field(
+        default=50,
+        ge=1,
+        le=100,
+        description="Maximum number of CIs to return (1 to 100)",
     )

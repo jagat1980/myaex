@@ -1,0 +1,4 @@
+name,busines_criticality,support_group,operational_status
+POC-Portal,2 - somewhat critical,CloudOps-Windows,Operational
+Core-Infrastructure,3 - less critical,CloudOps-Linux,Operational
+Compliance-Audit,2 - somewhat critical,SecOps,Operational

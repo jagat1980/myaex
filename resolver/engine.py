@@ -13,6 +13,7 @@ from connectors.itsm.extract import (
     extract_assignment_group,
     extract_business_service,
     extract_change_request,
+    extract_ci_relation,
     extract_incident_and_vector,
     extract_server_ci,
 )
@@ -82,6 +83,19 @@ class ResolutionEngine:
             if table == "incident":
                 rec, _ = extract_incident_and_vector(raw_item, self.tenant_id, observed_at)
                 return rec
+            if table == "cmdb_rel_ci":
+                rel = extract_ci_relation(raw_item)
+                if not rel:
+                    return None
+                return NormalisedRecord(
+                    tenant_id=self.tenant_id,
+                    source_system="itsm",
+                    source_id=f"rel:{rel['sys_id']}",
+                    kind="CIRelation",
+                    name=rel["rel_type"],
+                    attributes=rel,
+                    observed_at=observed_at,
+                )
             return None
 
         elif source_system == "azure_backup":

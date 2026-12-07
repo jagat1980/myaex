@@ -133,6 +133,8 @@ ON CREATE SET
   s.tenant_id = item.tenant_id,
   s.name = item.name,
   s.tier = item.tier,
+  s.itsm_sys_id = item.itsm_sys_id,
+  s.owner_group = item.owner_group,
   s.source_system = item.source_system,
   s.source_id = item.source_id,
   s.valid_from = datetime(item.observed_at),
@@ -142,7 +144,16 @@ ON CREATE SET
 ON MATCH SET
   s.name = coalesce(item.name, s.name),
   s.tier = coalesce(item.tier, s.tier),
+  s.itsm_sys_id = coalesce(item.itsm_sys_id, s.itsm_sys_id),
+  s.owner_group = coalesce(item.owner_group, s.owner_group),
   s.last_seen = datetime(item.last_seen)
+WITH s, item
+OPTIONAL MATCH (g:AssignmentGroup {tenant_id: item.tenant_id, name: item.owner_group})
+FOREACH (_ IN CASE WHEN g IS NOT NULL THEN [1] ELSE [] END |
+  MERGE (s)-[r:OWNED_BY]->(g)
+  SET r.last_seen = datetime(item.last_seen),
+      r.source_system = item.source_system
+)
 """
 
 UPSERT_ASSIGNMENT_GROUPS_BATCH = """
@@ -151,6 +162,7 @@ MERGE (g:AssignmentGroup {uid: item.uid})
 ON CREATE SET
   g.tenant_id = item.tenant_id,
   g.name = item.name,
+  g.itsm_sys_id = item.itsm_sys_id,
   g.escalation_channel = item.escalation_channel,
   g.source_system = item.source_system,
   g.source_id = item.source_id,
@@ -160,8 +172,46 @@ ON CREATE SET
   g.confidence = item.confidence
 ON MATCH SET
   g.name = coalesce(item.name, g.name),
+  g.itsm_sys_id = coalesce(item.itsm_sys_id, g.itsm_sys_id),
   g.escalation_channel = coalesce(item.escalation_channel, g.escalation_channel),
   g.last_seen = datetime(item.last_seen)
+"""
+
+LINK_CI_OWNED_BY_BATCH = """
+UNWIND $batch AS item
+MATCH (c:CI {uid: item.uid})
+MATCH (g:AssignmentGroup {tenant_id: item.tenant_id})
+WHERE toLower(g.name) = toLower(item.owner_group)
+MERGE (c)-[r:OWNED_BY]->(g)
+SET r.last_seen = datetime(item.last_seen),
+    r.source_system = item.source_system,
+    r.valid_to = null
+"""
+
+UPSERT_CMDB_RELATIONS_BATCH = """
+UNWIND $batch AS rel
+OPTIONAL MATCH (svc:BusinessService {tenant_id: rel.tenant_id})
+WHERE (rel.parent_sys_id IS NOT NULL AND svc.itsm_sys_id = rel.parent_sys_id)
+   OR (rel.parent_name IS NOT NULL AND toLower(svc.name) = toLower(rel.parent_name))
+OPTIONAL MATCH (child_ci:CI {tenant_id: rel.tenant_id})
+WHERE (rel.child_sys_id IS NOT NULL AND child_ci.itsm_sys_id = rel.child_sys_id)
+   OR (rel.child_name IS NOT NULL AND toLower(child_ci.name) = toLower(rel.child_name))
+FOREACH (_ IN CASE WHEN svc IS NOT NULL AND child_ci IS NOT NULL THEN [1] ELSE [] END |
+  MERGE (child_ci)-[srel:SUPPORTS]->(svc)
+  SET srel.last_seen = datetime(rel.last_seen),
+      srel.source_system = rel.source_system,
+      srel.valid_to = null
+)
+WITH rel, child_ci
+OPTIONAL MATCH (parent_ci:CI {tenant_id: rel.tenant_id})
+WHERE (rel.parent_sys_id IS NOT NULL AND parent_ci.itsm_sys_id = rel.parent_sys_id)
+   OR (rel.parent_name IS NOT NULL AND toLower(parent_ci.name) = toLower(rel.parent_name))
+FOREACH (_ IN CASE WHEN parent_ci IS NOT NULL AND child_ci IS NOT NULL AND parent_ci.uid <> child_ci.uid THEN [1] ELSE [] END |
+  MERGE (parent_ci)-[drel:DEPENDS_ON]->(child_ci)
+  SET drel.last_seen = datetime(rel.last_seen),
+      drel.source_system = rel.source_system,
+      drel.valid_to = null
+)
 """
 
 UPSERT_CHANGES_BATCH = """

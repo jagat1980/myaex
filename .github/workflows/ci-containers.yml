@@ -59,7 +59,7 @@ jobs:
 
       - name: Type check with Mypy
         run: |
-          mypy --explicit-package-bases --ignore-missing-imports connectors/itsm/ connectors/azure_backup/ risk/vectors.py risk/facts.py risk/models.py remediation/ evals/agentic_ops/ mcp/context_graph/auth.py mcp/context_graph/telemetry.py mcp/context_graph/tools/owner_and_route.py mcp/context_graph/tools/backup_status.py mcp/context_graph/tools/similar_incidents.py
+          mypy --explicit-package-bases --ignore-missing-imports connectors/itsm/ connectors/azure_backup/ risk/vectors.py risk/facts.py risk/models.py remediation/ evals/agentic_ops/ mcp/context_graph/auth.py mcp/context_graph/telemetry.py mcp/context_graph/tools/owner_and_route.py mcp/context_graph/tools/backup_status.py mcp/context_graph/tools/similar_incidents.py mcp/context_graph/tools/list_cis.py
 
       - name: Run Unit Tests
         env:

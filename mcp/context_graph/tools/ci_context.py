@@ -100,15 +100,23 @@ async def _read_ci_context(
             "source_system": source_sys,
             "last_seen": last_seen_str,
         },
-        "business_service": {
-            "name": record["service_name"] or "Unassigned Service",
-            "tier": record["service_tier"] or "Tier-2",
-            "source_system": "itsm" if record["service_name"] else source_sys,
-            "last_seen": last_seen_str,
-        },
-        "owner": {
-            "group": record["owner_group"] or "CloudOps",
-            "source_system": "itsm" if record["owner_group"] else source_sys,
-            "last_seen": last_seen_str,
-        },
+        "business_service": (
+            {
+                "name": record["service_name"],
+                "tier": record["service_tier"],
+                "source_system": "itsm",
+                "last_seen": last_seen_str,
+            }
+            if record["service_name"]
+            else None
+        ),
+        "owner": (
+            {
+                "group": record["owner_group"],
+                "source_system": "itsm",
+                "last_seen": last_seen_str,
+            }
+            if record["owner_group"]
+            else None
+        ),
     }

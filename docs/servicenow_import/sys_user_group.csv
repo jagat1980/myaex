@@ -1,0 +1,4 @@
+name,email,description
+CloudOps-Windows,cloudops-windows@internal.net,Operational assignment group for Windows VMs and POC-Portal
+CloudOps-Linux,cloudops-linux@internal.net,Operational assignment group for Linux infrastructure VMs
+SecOps,secops-oncall@internal.net,Security Operations group for compliance and drift audit hosts

@@ -15,6 +15,7 @@ from context_graph.server import (
     backup_status,
     blast_radius,
     get_ci_context,
+    list_cis,
     owner_and_route,
     recent_changes,
     set_db_pool,
@@ -225,3 +226,52 @@ def test_input_validation_boundaries() -> None:
     # Similar incidents k out of bounds (> 5)
     with pytest.raises(ValidationError):
         SimilarIncidentsInput(text="valid query", k=10)
+
+    # Real ServiceNow CI names with spaces are accepted while Cypher injection stays rejected
+    valid_with_spaces = GetCIContextInput(ci="Service-now Production Sacramento")
+    assert valid_with_spaces.ci == "Service-now Production Sacramento"
+
+
+@pytest.mark.asyncio
+async def test_list_cis_filtered_by_source_system() -> None:
+    rows = [
+        {
+            "uid": "t1:srv-1",
+            "name": "SAP AppSRV01",
+            "ci_type": "VM",
+            "tier": "Standard",
+            "os": "AIX",
+            "ip": None,
+            "business_service": "SAP Enterprise Services",
+            "owner_group": "SAP-Ops",
+            "itsm_sys_id": "3a70f789c0a8ce010091b0ea635b982a",
+            "is_stale": False,
+            "source_system": "itsm",
+            "last_seen": "2026-12-07T16:22:03Z",
+        }
+    ]
+    driver = MockDriver(MockTransaction(multi_records=rows))
+    set_neo4j_driver(driver)
+
+    result = await list_cis(source_system="itsm", limit=50)
+    assert result["tenant_id"] == "t1"
+    assert result["filter_source_system"] == "itsm"
+    assert result["total_returned"] == 1
+    assert result["cis"][0]["name"] == "SAP AppSRV01"
+
+
+@pytest.mark.asyncio
+async def test_get_ci_context_unlinked_returns_null_service_and_owner(
+    fixture_ci_record: Dict[str, Any],
+) -> None:
+    unlinked = dict(fixture_ci_record)
+    unlinked["service_name"] = None
+    unlinked["service_tier"] = None
+    unlinked["owner_group"] = None
+    driver = MockDriver(MockTransaction(single_record=unlinked))
+    set_neo4j_driver(driver)
+
+    result = await get_ci_context(ci="mypcpoc")
+    assert result["found"] is True
+    assert result["business_service"] is None
+    assert result["owner"] is None
