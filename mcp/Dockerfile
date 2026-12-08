@@ -25,7 +25,9 @@ RUN pip install --no-cache-dir \
     "httpx>=0.27.0" \
     "azure-identity>=1.16.0" \
     "pyjwt[crypto]>=2.9.0" \
-    "opentelemetry-api>=1.28.0"
+    "opentelemetry-api>=1.28.0" \
+    "opentelemetry-sdk>=1.28.0" \
+    "azure-monitor-opentelemetry-exporter>=1.0.0b30"
 
 # Create unprivileged non-root user
 RUN groupadd -g 10001 appgroup && \
@@ -36,6 +38,7 @@ COPY mcp /app/mcp
 COPY resolver /app/resolver
 COPY writer /app/writer
 COPY risk /app/risk
+COPY observability /app/observability
 
 USER 10001:10001
 

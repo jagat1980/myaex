@@ -29,6 +29,7 @@ from connectors.itsm.extract import (
     extract_problem_or_kb_vector,
     extract_server_ci,
 )
+from observability.otel import flush_telemetry, get_tracer, init_telemetry
 from risk.models import VectorDocument
 from risk.vectors import VectorStore
 
@@ -168,7 +169,12 @@ async def run_itsm_sync(max_per_table: int = 200) -> IngestRunResult:
 
 
 def main() -> None:
-    res = asyncio.run(run_itsm_sync())
+    init_telemetry("connector-itsm")
+    try:
+        with get_tracer("connector-itsm").start_as_current_span("connector.sync.itsm"):
+            res = asyncio.run(run_itsm_sync())
+    finally:
+        flush_telemetry()
     if res.status != "SUCCESS":
         sys.exit(1)
 

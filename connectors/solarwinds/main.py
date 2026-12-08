@@ -15,6 +15,7 @@ from connectors.common.models import IngestRunResult
 from connectors.common.watermark import format_iso_watermark
 from connectors.solarwinds.client import SolarWindsSaaSClient
 from connectors.solarwinds.extract import extract_solarwinds_host
+from observability.otel import flush_telemetry, get_tracer, init_telemetry
 
 logging.basicConfig(
     level=logging.INFO,
@@ -110,7 +111,14 @@ async def run_solarwinds_sync() -> IngestRunResult:
 
 def main() -> None:
     """CLI / container entrypoint."""
-    result = asyncio.run(run_solarwinds_sync())
+    init_telemetry("connector-solarwinds")
+    try:
+        with get_tracer("connector-solarwinds").start_as_current_span(
+            "connector.sync.solarwinds"
+        ):
+            result = asyncio.run(run_solarwinds_sync())
+    finally:
+        flush_telemetry()
     if result.status != "SUCCESS":
         sys.exit(1)
 

@@ -32,6 +32,10 @@ spec:
                   value: "d78af5f4-5d2d-4141-a725-2088437da0ca"
                 - name: POSTGRES_AUTH_FILE
                   value: "/mnt/secrets-store/postgres-auth"
+                - name: OTEL_SERVICE_NAME
+                  value: "connector-azure"
+                - name: APPLICATIONINSIGHTS_CONNECTION_STRING_FILE
+                  value: "/mnt/secrets-store/appinsights-connection-string"
               resources:
                 requests:
                   cpu: 250m

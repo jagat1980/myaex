@@ -36,6 +36,10 @@ spec:
                   value: "/mnt/secrets-store/postgres-auth"
                 - name: STALENESS_MINUTES
                   value: "60"
+                - name: OTEL_SERVICE_NAME
+                  value: "graph-writer"
+                - name: APPLICATIONINSIGHTS_CONNECTION_STRING_FILE
+                  value: "/mnt/secrets-store/appinsights-connection-string"
               resources:
                 requests:
                   cpu: 250m

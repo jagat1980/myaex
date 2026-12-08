@@ -67,3 +67,23 @@ output "azure_tenant_id" {
   description = "Azure Entra ID Tenant ID for AZURE_TENANT_ID secret"
   value       = data.azurerm_client_config.current.tenant_id
 }
+
+output "log_analytics_workspace_id" {
+  description = "Resource ID of the central Log Analytics Workspace"
+  value       = azurerm_log_analytics_workspace.ops.id
+}
+
+output "log_analytics_workspace_customer_id" {
+  description = "Workspace GUID for Log Analytics KQL queries"
+  value       = azurerm_log_analytics_workspace.ops.workspace_id
+}
+
+output "application_insights_name" {
+  description = "Name of the Application Insights resource for Context Graph"
+  value       = azurerm_application_insights.mcp.name
+}
+
+output "observability_workbook_id" {
+  description = "Resource ID of the 6-layer Azure Monitor Workbook"
+  value       = azurerm_application_insights_workbook.context_graph.id
+}

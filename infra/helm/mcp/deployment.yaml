@@ -50,6 +50,10 @@ spec:
               value: "text-embedding-3-small"
             - name: OTEL_SERVICE_NAME
               value: "context-graph-mcp"
+            - name: APPLICATIONINSIGHTS_CONNECTION_STRING_FILE
+              value: "/mnt/secrets-store/appinsights-connection-string"
+            - name: ENVIRONMENT
+              value: "nonprod"
           resources:
             requests:
               cpu: 250m

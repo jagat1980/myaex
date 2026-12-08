@@ -34,6 +34,10 @@ spec:
                   value: "24.0"
                 - name: POSTGRES_AUTH_FILE
                   value: "/mnt/secrets-store/postgres-auth"
+                - name: OTEL_SERVICE_NAME
+                  value: "connector-azure-backup"
+                - name: APPLICATIONINSIGHTS_CONNECTION_STRING_FILE
+                  value: "/mnt/secrets-store/appinsights-connection-string"
               resources:
                 requests:
                   cpu: 200m
@@ -53,6 +57,8 @@ spec:
                 - name: secrets-store-inline
                   mountPath: "/mnt/secrets-store"
                   readOnly: true
+                - name: tmp-ephemeral
+                  mountPath: "/tmp"
           volumes:
             - name: secrets-store-inline
               csi:
@@ -60,3 +66,6 @@ spec:
                 readOnly: true
                 volumeAttributes:
                   secretProviderClass: neo4j-spc
+            - name: tmp-ephemeral
+              emptyDir:
+                sizeLimit: 64Mi

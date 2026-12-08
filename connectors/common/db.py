@@ -7,6 +7,7 @@ from typing import Any
 import asyncpg
 from connectors.common.hasher import compute_content_hash
 from connectors.common.models import IngestRunResult
+from observability.otel import record_ingest_metrics
 
 
 def get_db_connection_params() -> dict[str, Any]:
@@ -144,4 +145,14 @@ async def finish_ingest_run(
         finished_at,
         result.status,
         run_id,
+    )
+    duration_ms = max(0.0, (finished_at - result.started_at).total_seconds() * 1000.0)
+    record_ingest_metrics(
+        source_system=result.source_system,
+        tenant_id=result.tenant_id,
+        duration_ms=duration_ms,
+        records_read=result.records_read,
+        records_new=result.records_new,
+        errors=result.errors,
+        freshness_lag_seconds=0.0 if result.status == "SUCCESS" else 3600.0,
     )

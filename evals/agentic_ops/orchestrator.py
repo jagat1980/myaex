@@ -27,6 +27,7 @@ from evals.agentic_ops.models import (
     DryRunAction,
     PostFixCheck,
 )
+from observability.otel import get_tracer, record_policy_decision
 from risk.facts import evaluate_autonomy_tier
 from risk.models import ActionRiskClass, AutonomyTier, BlastRadius, RiskFacts
 
@@ -363,6 +364,13 @@ class AgenticOpsOrchestrator:
                     "(downgraded L2 -> L1)."
                 )
 
+        record_policy_decision(
+            autonomy_tier=tier.value,
+            action_risk=scenario.action_risk.value,
+            anti_flapping=anti_flapping,
+            fail_closed=fail_closed,
+        )
+
         # 5. LLM Reasoning / Deterministic Fallback (strictly bounded by deterministic tier)
         llm_res = await self.reasoner.synthesize(scenario, context, tier, reasons)
         bounded_action, overridden = _enforce_tier_guardrail(llm_res.proposed_action, tier)
@@ -414,72 +422,89 @@ class AgenticOpsOrchestrator:
             )
             return await self.evaluate_scenario(spec)
 
-        context = await self.mcp_provider.gather_context(target_ci, symptom)
-        if live_diagnostics:
-            context.live_diagnostics = live_diagnostics
+        tracer = get_tracer("agentic-ops")
+        with tracer.start_as_current_span("agentic_ops.evaluate_live_alert") as span:
+            span.set_attribute("alert.rule", alert.data.essentials.alertRule)
+            span.set_attribute("alert.severity", alert.data.essentials.severity)
+            span.set_attribute("context_graph.target_ci", target_ci)
 
-        action_risk, runbook_id, summary = classify_live_alert_action(
-            alert, context.similar_incidents
-        )
-        spec = build_live_scenario_spec(alert, action_risk, runbook_id, summary)
+            context = await self.mcp_provider.gather_context(target_ci, symptom)
+            if live_diagnostics:
+                context.live_diagnostics = live_diagnostics
 
-        fail_closed = False
-        anti_flapping = False
-        if context.mcp_failed:
-            fail_closed = True
-            tier = AutonomyTier.L0
-            reasons = [
-                f"Fail-closed L0: Context Graph MCP unavailable ({context.failure_reason})."
-            ]
-        elif context.ci_context.get("found") is not True:
-            fail_closed = True
-            tier = AutonomyTier.L0
-            msg = str(
-                context.ci_context.get("message")
-                or f"CI '{target_ci}' not found in authenticated tenant graph."
+            action_risk, runbook_id, summary = classify_live_alert_action(
+                alert, context.similar_incidents
             )
-            reasons = [f"Fail-closed L0: {msg}"]
-        else:
-            facts, anti_flapping = _build_risk_facts_from_mcp(context)
-            tier, reasons = evaluate_autonomy_tier(facts=facts, action_risk=action_risk)
-            if anti_flapping:
-                reasons.append(
-                    "Anti-flapping guardrail: recent change/remediation detected within 24h "
-                    "(downgraded L2 -> L1)."
+            spec = build_live_scenario_spec(alert, action_risk, runbook_id, summary)
+
+            fail_closed = False
+            anti_flapping = False
+            if context.mcp_failed:
+                fail_closed = True
+                tier = AutonomyTier.L0
+                reasons = [
+                    f"Fail-closed L0: Context Graph MCP unavailable ({context.failure_reason})."
+                ]
+            elif context.ci_context.get("found") is not True:
+                fail_closed = True
+                tier = AutonomyTier.L0
+                msg = str(
+                    context.ci_context.get("message")
+                    or f"CI '{target_ci}' not found in authenticated tenant graph."
                 )
+                reasons = [f"Fail-closed L0: {msg}"]
+            else:
+                facts, anti_flapping = _build_risk_facts_from_mcp(context)
+                tier, reasons = evaluate_autonomy_tier(facts=facts, action_risk=action_risk)
+                if anti_flapping:
+                    reasons.append(
+                        "Anti-flapping guardrail: recent change/remediation detected within 24h "
+                        "(downgraded L2 -> L1)."
+                    )
 
-        llm_res = await self.reasoner.synthesize(spec, context, tier, reasons)
-        bounded_action, overridden = _enforce_tier_guardrail(llm_res.proposed_action, tier)
-        if overridden:
-            llm_res.proposed_action = bounded_action
-            llm_res.llm_overridden_by_policy = True
+            span.set_attribute("policy.autonomy_tier", tier.value)
+            span.set_attribute("policy.action_risk", action_risk.value)
+            span.set_attribute("policy.anti_flapping", anti_flapping)
+            span.set_attribute("policy.fail_closed", fail_closed)
+            record_policy_decision(
+                autonomy_tier=tier.value,
+                action_risk=action_risk.value,
+                anti_flapping=anti_flapping,
+                fail_closed=fail_closed,
+            )
 
-        dry_run_action = _build_dry_run_action(
-            scenario=spec,
-            target_ci=target_ci,
-            tier=tier,
-            policy_reasons=reasons,
-            runbook_id=llm_res.recommended_runbook_id,
-            context=context,
-            fail_closed=fail_closed,
-        )
+            llm_res = await self.reasoner.synthesize(spec, context, tier, reasons)
+            bounded_action, overridden = _enforce_tier_guardrail(llm_res.proposed_action, tier)
+            if overridden:
+                llm_res.proposed_action = bounded_action
+                llm_res.llm_overridden_by_policy = True
 
-        return DecisionAuditRecord(
-            scenario_id=spec.scenario_id,
-            scenario_title=spec.title,
-            target_ci=target_ci,
-            action_risk=action_risk,
-            autonomy_tier=tier,
-            expected_tier=tier,
-            tier_matched=True,
-            policy_reasons=reasons,
-            anti_flapping_triggered=anti_flapping,
-            fail_closed_triggered=fail_closed,
-            mcp_tool_calls=context.tool_calls,
-            live_diagnostics=context.live_diagnostics,
-            llm_reasoning=llm_res,
-            dry_run_action=dry_run_action,
-        )
+            dry_run_action = _build_dry_run_action(
+                scenario=spec,
+                target_ci=target_ci,
+                tier=tier,
+                policy_reasons=reasons,
+                runbook_id=llm_res.recommended_runbook_id,
+                context=context,
+                fail_closed=fail_closed,
+            )
+
+            return DecisionAuditRecord(
+                scenario_id=spec.scenario_id,
+                scenario_title=spec.title,
+                target_ci=target_ci,
+                action_risk=action_risk,
+                autonomy_tier=tier,
+                expected_tier=tier,
+                tier_matched=True,
+                policy_reasons=reasons,
+                anti_flapping_triggered=anti_flapping,
+                fail_closed_triggered=fail_closed,
+                mcp_tool_calls=context.tool_calls,
+                live_diagnostics=context.live_diagnostics,
+                llm_reasoning=llm_res,
+                dry_run_action=dry_run_action,
+            )
 
     async def evaluate_all(
         self,

@@ -16,6 +16,7 @@ from connectors.common.db import (
 )
 from connectors.common.models import IngestRunResult
 from connectors.common.watermark import format_iso_watermark
+from observability.otel import flush_telemetry, get_tracer, init_telemetry
 
 logging.basicConfig(
     level=logging.INFO,
@@ -96,7 +97,14 @@ async def run_azure_backup_sync() -> IngestRunResult:
 
 
 def main() -> None:
-    res = asyncio.run(run_azure_backup_sync())
+    init_telemetry("connector-azure-backup")
+    try:
+        with get_tracer("connector-azure-backup").start_as_current_span(
+            "connector.sync.azure_backup"
+        ):
+            res = asyncio.run(run_azure_backup_sync())
+    finally:
+        flush_telemetry()
     if res.status != "SUCCESS":
         sys.exit(1)
 

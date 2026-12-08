@@ -24,7 +24,11 @@ from starlette.routing import Route
 
 from context_graph.audit import record_audit_log, set_audit_pool
 from context_graph.auth import BearerAuthMiddleware, get_current_actor, get_current_tenant
-from context_graph.telemetry import trace_mcp_tool
+from context_graph.telemetry import (
+    TraceContextMiddleware,
+    init_mcp_telemetry,
+    trace_mcp_tool,
+)
 from context_graph.models import (
     BackupStatusInput,
     BlastRadiusInput,
@@ -154,7 +158,7 @@ async def get_ci_context(ci: str) -> Dict[str, Any]:
 
     t0 = time.perf_counter()
     with trace_mcp_tool("get_ci_context", tenant_id=tenant_id, actor=actor, target_ci=validated.ci) as span:
-        result = await execute_get_ci_context(driver=driver, tenant_id=tenant_id, ci=validated.ci)
+        result: Dict[str, Any] = await execute_get_ci_context(driver=driver, tenant_id=tenant_id, ci=validated.ci)
         latency_ms = (time.perf_counter() - t0) * 1000.0
         span.set_attribute("mcp.tool.latency_ms", round(latency_ms, 2))
         span.set_attribute("context_graph.ci_found", bool(result.get("found")))
@@ -194,8 +198,11 @@ async def blast_radius(ci: str, hops: int = 2) -> Dict[str, Any]:
     driver = get_neo4j_driver()
 
     t0 = time.perf_counter()
-    result = await execute_blast_radius(driver=driver, tenant_id=tenant_id, ci=validated.ci, hops=validated.hops)
-    latency_ms = (time.perf_counter() - t0) * 1000.0
+    with trace_mcp_tool("blast_radius", tenant_id=tenant_id, actor=actor, target_ci=validated.ci) as span:
+        result: Dict[str, Any] = await execute_blast_radius(driver=driver, tenant_id=tenant_id, ci=validated.ci, hops=validated.hops)
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        span.set_attribute("context_graph.hops", validated.hops)
+        span.set_attribute("context_graph.result_count", int(result.get("downstream_ci_count", 0)))
 
     await record_audit_log(
         tenant_id=tenant_id,
@@ -231,8 +238,12 @@ async def recent_changes(ci: str, hours: int = 24) -> Dict[str, Any]:
     driver = get_neo4j_driver()
 
     t0 = time.perf_counter()
-    result = await execute_recent_changes(driver=driver, tenant_id=tenant_id, ci=validated.ci, hours=validated.hours)
-    latency_ms = (time.perf_counter() - t0) * 1000.0
+    with trace_mcp_tool("recent_changes", tenant_id=tenant_id, actor=actor, target_ci=validated.ci) as span:
+        result: Dict[str, Any] = await execute_recent_changes(driver=driver, tenant_id=tenant_id, ci=validated.ci, hours=validated.hours)
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        change_total = int(result.get("direct_changes_count", 0)) + int(result.get("direct_incidents_count", 0))
+        span.set_attribute("context_graph.hours_window", validated.hours)
+        span.set_attribute("context_graph.result_count", change_total)
 
     await record_audit_log(
         tenant_id=tenant_id,
@@ -267,8 +278,11 @@ async def backup_status(ci: str) -> Dict[str, Any]:
     driver = get_neo4j_driver()
 
     t0 = time.perf_counter()
-    result = await execute_backup_status(driver=driver, tenant_id=tenant_id, ci=validated.ci)
-    latency_ms = (time.perf_counter() - t0) * 1000.0
+    with trace_mcp_tool("backup_status", tenant_id=tenant_id, actor=actor, target_ci=validated.ci) as span:
+        result: Dict[str, Any] = await execute_backup_status(driver=driver, tenant_id=tenant_id, ci=validated.ci)
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        span.set_attribute("context_graph.backup_healthy", bool(result.get("backup_healthy")))
+        span.set_attribute("context_graph.result_count", 1 if result.get("backup_found") else 0)
 
     await record_audit_log(
         tenant_id=tenant_id,
@@ -305,14 +319,16 @@ async def similar_incidents(text: str, ci: Optional[str] = None, k: int = 3) -> 
     pool = await get_db_pool()
 
     t0 = time.perf_counter()
-    result = await execute_similar_incidents(
-        pool=pool,
-        tenant_id=tenant_id,
-        text=validated.text,
-        ci=validated.ci,
-        k=validated.k,
-    )
-    latency_ms = (time.perf_counter() - t0) * 1000.0
+    with trace_mcp_tool("similar_incidents", tenant_id=tenant_id, actor=actor, target_ci=validated.ci) as span:
+        result: Dict[str, Any] = await execute_similar_incidents(
+            pool=pool,
+            tenant_id=tenant_id,
+            text=validated.text,
+            ci=validated.ci,
+            k=validated.k,
+        )
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        span.set_attribute("context_graph.result_count", int(result.get("results_count", 0)))
 
     await record_audit_log(
         tenant_id=tenant_id,
@@ -347,8 +363,11 @@ async def owner_and_route(ci: str) -> Dict[str, Any]:
     driver = get_neo4j_driver()
 
     t0 = time.perf_counter()
-    result = await execute_owner_and_route(driver=driver, tenant_id=tenant_id, ci=validated.ci)
-    latency_ms = (time.perf_counter() - t0) * 1000.0
+    with trace_mcp_tool("owner_and_route", tenant_id=tenant_id, actor=actor, target_ci=validated.ci) as span:
+        result: Dict[str, Any] = await execute_owner_and_route(driver=driver, tenant_id=tenant_id, ci=validated.ci)
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        span.set_attribute("context_graph.ci_found", bool(result.get("found")))
+        span.set_attribute("context_graph.result_count", 1 if result.get("found") else 0)
 
     await record_audit_log(
         tenant_id=tenant_id,
@@ -386,7 +405,7 @@ async def list_cis(
 
     t0 = time.perf_counter()
     with trace_mcp_tool("list_cis", tenant_id=tenant_id, actor=actor) as span:
-        result = await execute_list_cis(
+        result: Dict[str, Any] = await execute_list_cis(
             driver=driver,
             tenant_id=tenant_id,
             source_system=validated.source_system,
@@ -431,11 +450,13 @@ def create_app() -> Starlette:
     # Register /healthz probe route
     base_app.routes.append(Route("/healthz", healthz, methods=["GET"]))
 
-    # Wrap with Bearer authentication middleware
+    # Wrap with Bearer authentication and W3C distributed trace middleware
     base_app.add_middleware(BearerAuthMiddleware, default_tenant="t1")
+    base_app.add_middleware(TraceContextMiddleware)
     return base_app
 
 
+init_mcp_telemetry()
 app = create_app()
 
 

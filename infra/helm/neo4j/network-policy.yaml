@@ -140,6 +140,7 @@ spec:
           - backup-connector
           - risk-loader
           - context-graph-mcp
+          - graph-writer
   policyTypes:
     - Egress
   egress:

@@ -1,0 +1,137 @@
+{
+  "version": "Notebook/1.0",
+  "items": [
+    {
+      "type": 1,
+      "content": {
+        "json": "# BigFix AEX Estate Context Graph — 6-Layer Observability & SLO Dashboard\nUnified performance, latency, token consumption, freshness SLA, MTTR, and infrastructure health across **Azure AI Foundry, AgenticOps, Context Graph MCP (7 tools), Connectors, Neo4j, PostgreSQL 16, and Remediation**."
+      },
+      "name": "header"
+    },
+    {
+      "type": 9,
+      "content": {
+        "version": "KqlParameterItem/1.0",
+        "parameters": [
+          {
+            "id": "time-range",
+            "version": "KqlParameterItem/1.0",
+            "name": "TimeRange",
+            "type": 4,
+            "isRequired": true,
+            "value": { "durationMs": 86400000 },
+            "typeSettings": { "selectableValues": [
+              { "durationMs": 3600000 },
+              { "durationMs": 21600000 },
+              { "durationMs": 86400000 },
+              { "durationMs": 604800000 }
+            ]}
+          }
+        ]
+      },
+      "name": "parameters"
+    },
+    {
+      "type": 11,
+      "content": {
+        "version": "LinkItem/1.0",
+        "style": "tabs",
+        "links": [
+          { "id": "tab1", "cellValue": "SelectedTab", "linkTarget": "parameter", "linkLabel": "1. Executive & Traces", "subTarget": "exec" },
+          { "id": "tab2", "cellValue": "SelectedTab", "linkTarget": "parameter", "linkLabel": "2. MCP Tools (7)", "subTarget": "mcp" },
+          { "id": "tab3", "cellValue": "SelectedTab", "linkTarget": "parameter", "linkLabel": "3. Azure OpenAI Tokens", "subTarget": "llm" },
+          { "id": "tab4", "cellValue": "SelectedTab", "linkTarget": "parameter", "linkLabel": "4. Autonomy & MTTR", "subTarget": "agent" },
+          { "id": "tab5", "cellValue": "SelectedTab", "linkTarget": "parameter", "linkLabel": "5. Connectors & Freshness", "subTarget": "ingest" },
+          { "id": "tab6", "cellValue": "SelectedTab", "linkTarget": "parameter", "linkLabel": "6. AKS, Neo4j & Postgres", "subTarget": "infra" }
+        ]
+      },
+      "name": "tabs"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AppDependencies\n| where Name startswith \"mcp.tool.\" or Name startswith \"agentic_ops.\" or Name startswith \"remediation.\"\n| summarize Calls=count(), Failures=countif(Success == false), p50_ms=round(percentile(DurationMs, 50), 1), p95_ms=round(percentile(DurationMs, 95), 1), p99_ms=round(percentile(DurationMs, 99), 1) by Name\n| order by Calls desc",
+        "size": 0,
+        "title": "End-to-End Distributed Span Latency & Reliability (p50 / p95 / p99)",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces"
+      },
+      "conditionalVisibility": { "parameterName": "SelectedTab", "comparison": "isEqualTo", "value": "exec" },
+      "name": "exec-spans"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AppMetrics\n| where Name == \"cg.mcp.tool.duration_ms\"\n| extend Tool = tostring(Properties[\"mcp.tool.name\"]), Status = tostring(Properties[\"status\"])\n| summarize Calls=sum(ItemCount), AvgMs=round(sum(Sum)/max_of(sum(ItemCount),1), 1), MaxMs=round(max(Max), 1) by Tool, Status\n| order by Calls desc",
+        "size": 0,
+        "title": "Context Graph MCP — Per-Tool Call Volume & Latency (All 7 Tools)",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces"
+      },
+      "conditionalVisibility": { "parameterName": "SelectedTab", "comparison": "isEqualTo", "value": "mcp" },
+      "name": "mcp-tools"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AppMetrics\n| where Name in (\"cg.llm.tokens.prompt\", \"cg.llm.tokens.completion\", \"cg.llm.tokens.cached\", \"cg.llm.latency_ms\")\n| extend Model = tostring(Properties[\"llm.model\"])\n| summarize PromptTokens=sumif(Sum, Name==\"cg.llm.tokens.prompt\"), CachedTokens=sumif(Sum, Name==\"cg.llm.tokens.cached\"), CompletionTokens=sumif(Sum, Name==\"cg.llm.tokens.completion\"), AvgLatencyMs=round(avgif(Sum/max_of(ItemCount,1), Name==\"cg.llm.latency_ms\"), 1) by Model",
+        "size": 0,
+        "title": "Azure OpenAI / Foundry Token Consumption & Latency by Deployment",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces"
+      },
+      "conditionalVisibility": { "parameterName": "SelectedTab", "comparison": "isEqualTo", "value": "llm" },
+      "name": "llm-tokens"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AppMetrics\n| where Name in (\"cg.policy.decisions\", \"cg.remediation.runs\", \"cg.remediation.mttr_seconds\")\n| summarize Decisions=sumif(Sum, Name==\"cg.policy.decisions\"), Remediations=sumif(Sum, Name==\"cg.remediation.runs\"), AvgMttrSec=round(avgif(Sum/max_of(ItemCount,1), Name==\"cg.remediation.mttr_seconds\"), 1) by Tier=tostring(Properties[\"autonomy_tier\"]), Outcome=tostring(Properties[\"outcome\"])",
+        "size": 0,
+        "title": "AgenticOps Autonomy Tier Breakdown (L0 / L1 / L2) & Remediation MTTR",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces"
+      },
+      "conditionalVisibility": { "parameterName": "SelectedTab", "comparison": "isEqualTo", "value": "agent" },
+      "name": "autonomy-mttr"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AppMetrics\n| where Name startswith \"cg.ingest.\"\n| extend Source = tostring(Properties[\"source_system\"])\n| summarize RecordsRead=sumif(Sum, Name==\"cg.ingest.records_read\"), RecordsNew=sumif(Sum, Name==\"cg.ingest.records_new\"), Errors=sumif(Sum, Name==\"cg.ingest.errors\"), MaxLagSec=maxif(Max, Name==\"cg.ingest.freshness_lag_seconds\") by Source",
+        "size": 0,
+        "title": "Connector & Graph Writer Throughput, Errors & Freshness SLA Lag",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces"
+      },
+      "conditionalVisibility": { "parameterName": "SelectedTab", "comparison": "isEqualTo", "value": "ingest" },
+      "name": "connectors-freshness"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "KubePodInventory\n| where Namespace == \"context-graph\"\n| summarize arg_max(TimeGenerated, PodStatus, ContainerRestartCount) by Name\n| order by Name asc",
+        "size": 0,
+        "title": "AKS Namespace 'context-graph' Pod Health & Restarts (Neo4j, MCP, CronJobs)",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces"
+      },
+      "conditionalVisibility": { "parameterName": "SelectedTab", "comparison": "isEqualTo", "value": "infra" },
+      "name": "aks-pods"
+    }
+  ],
+  "fallbackResourceIds": [],
+  "$schema": "https://github.com/Microsoft/Application-Insights-Workbooks/blob/master/schema/workbook.json"
+}

@@ -16,6 +16,7 @@ from mcp.client.session import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from evals.agentic_ops.models import AgentContextBundle, MCPToolCallRecord
+from observability.otel import inject_trace_headers
 
 logger = logging.getLogger("evals.agentic_ops.mcp_client")
 
@@ -189,7 +190,7 @@ class ContextGraphMCPClient:
                 failure_reason="Missing MCP Bearer token (set MCP_AUTH_TOKEN or Azure CLI login).",
             )
 
-        headers = {"Authorization": f"Bearer {token}"}
+        headers = inject_trace_headers({"Authorization": f"Bearer {token}"})
         bundle = AgentContextBundle(target_ci=ci)
 
         try:

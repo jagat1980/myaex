@@ -17,7 +17,10 @@ RUN pip install --no-cache-dir \
     "pydantic>=2.7.0" \
     "httpx>=0.27.0" \
     "asyncpg>=0.29.0" \
-    "neo4j>=5.19.0"
+    "neo4j>=5.19.0" \
+    "opentelemetry-api>=1.28.0" \
+    "opentelemetry-sdk>=1.28.0" \
+    "azure-monitor-opentelemetry-exporter>=1.0.0b30"
 
 # Create unprivileged non-root user
 RUN groupadd -g 10001 appgroup && \
@@ -28,6 +31,7 @@ COPY connectors /app/connectors
 COPY resolver /app/resolver
 COPY writer /app/writer
 COPY risk /app/risk
+COPY observability /app/observability
 
 USER 10001:10001
 

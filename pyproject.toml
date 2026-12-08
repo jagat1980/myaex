@@ -20,6 +20,8 @@ dependencies = [
     "uvicorn>=0.30.0",
     "starlette>=0.38.0",
     "opentelemetry-api>=1.28.0",
+    "opentelemetry-sdk>=1.28.0",
+    "azure-monitor-opentelemetry-exporter>=1.0.0b30",
     "pyjwt[crypto]>=2.9.0",
 ]
 
@@ -32,7 +34,7 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["connectors", "resolver", "writer", "risk", "mcp/context_graph"]
+packages = ["connectors", "resolver", "writer", "risk", "observability", "mcp/context_graph"]
 
 [tool.ruff]
 line-length = 100
@@ -50,4 +52,4 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 pythonpath = [".", "mcp"]
 asyncio_mode = "auto"
-testpaths = ["connectors", "resolver", "writer", "risk", "mcp/context_graph/tests", "evals"]
+testpaths = ["connectors", "resolver", "writer", "risk", "observability/tests", "mcp/context_graph/tests", "evals", "remediation/tests"]

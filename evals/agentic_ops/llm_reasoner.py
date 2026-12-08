@@ -8,6 +8,7 @@ Guardrail Invariant: The LLM cannot override a deterministic L0/L1 risk policy d
 import json
 import logging
 import os
+import time
 from typing import Any, Protocol
 
 import httpx
@@ -18,6 +19,7 @@ from evals.agentic_ops.models import (
     LLMReasoningResult,
     TokenUsage,
 )
+from observability.otel import get_tracer, record_llm_metrics
 from risk.models import AutonomyTier
 
 logger = logging.getLogger("evals.agentic_ops.llm_reasoner")
@@ -225,80 +227,122 @@ class AgentLLMReasoner:
             "live_diagnostics": context.live_diagnostics,
         }
 
-        try:
-            headers = self._build_auth_headers()
-            body: dict[str, Any] = {
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": json.dumps(user_payload)},
-                ],
-                "max_completion_tokens": 350,
-                "response_format": {"type": "json_object"},
-            }
-            if not self.deployment.lower().startswith(("gpt-5", "o1", "o3", "o4")):
-                body["temperature"] = 0.1
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                resp = await client.post(url, headers=headers, json=body)
-                resp.raise_for_status()
-                data = resp.json()
+        t0 = time.perf_counter()
+        tracer = get_tracer("agentic-ops")
+        with tracer.start_as_current_span("agentic_ops.llm.synthesize") as span:
+            span.set_attribute("llm.model", self.deployment)
+            span.set_attribute("context_graph.target_ci", context.target_ci)
+            span.set_attribute("policy.autonomy_tier", deterministic_tier.value)
+            try:
+                headers = self._build_auth_headers()
+                body: dict[str, Any] = {
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": json.dumps(user_payload)},
+                    ],
+                    "max_completion_tokens": 350,
+                    "response_format": {"type": "json_object"},
+                }
+                if not self.deployment.lower().startswith(("gpt-5", "o1", "o3", "o4")):
+                    body["temperature"] = 0.1
+                async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+                    resp = await client.post(url, headers=headers, json=body)
+                    resp.raise_for_status()
+                    data = resp.json()
 
-            content = data["choices"][0]["message"]["content"]
-            raw_usage = data.get("usage")
-            token_usage: TokenUsage | None = None
-            if isinstance(raw_usage, dict):
-                prompt_details = raw_usage.get("prompt_tokens_details") or {}
-                completion_details = raw_usage.get("completion_tokens_details") or {}
-                prompt_tok = int(raw_usage.get("prompt_tokens") or 0)
-                comp_tok = int(raw_usage.get("completion_tokens") or 0)
-                total_tok = int(raw_usage.get("total_tokens") or (prompt_tok + comp_tok))
-                token_usage = TokenUsage(
-                    prompt_tokens=prompt_tok,
-                    completion_tokens=comp_tok,
-                    cached_tokens=int(
-                        prompt_details.get("cached_tokens") or 0
-                        if isinstance(prompt_details, dict)
-                        else 0
-                    ),
-                    reasoning_tokens=int(
-                        completion_details.get("reasoning_tokens") or 0
-                        if isinstance(completion_details, dict)
-                        else 0
-                    ),
-                    total_tokens=total_tok,
+                latency_ms = (time.perf_counter() - t0) * 1000.0
+                content = data["choices"][0]["message"]["content"]
+                raw_usage = data.get("usage")
+                token_usage: TokenUsage | None = None
+                if isinstance(raw_usage, dict):
+                    prompt_details = raw_usage.get("prompt_tokens_details") or {}
+                    completion_details = raw_usage.get("completion_tokens_details") or {}
+                    prompt_tok = int(raw_usage.get("prompt_tokens") or 0)
+                    comp_tok = int(raw_usage.get("completion_tokens") or 0)
+                    total_tok = int(raw_usage.get("total_tokens") or (prompt_tok + comp_tok))
+                    token_usage = TokenUsage(
+                        prompt_tokens=prompt_tok,
+                        completion_tokens=comp_tok,
+                        cached_tokens=int(
+                            prompt_details.get("cached_tokens") or 0
+                            if isinstance(prompt_details, dict)
+                            else 0
+                        ),
+                        reasoning_tokens=int(
+                            completion_details.get("reasoning_tokens") or 0
+                            if isinstance(completion_details, dict)
+                            else 0
+                        ),
+                        total_tokens=total_tok,
+                    )
+                    span.set_attribute("llm.tokens.prompt", token_usage.prompt_tokens)
+                    span.set_attribute("llm.tokens.completion", token_usage.completion_tokens)
+                    span.set_attribute("llm.tokens.cached", token_usage.cached_tokens)
+                    span.set_attribute("llm.tokens.total", token_usage.total_tokens)
+
+                record_llm_metrics(
+                    model=self.deployment,
+                    mode="azure_openai",
+                    prompt_tokens=token_usage.prompt_tokens if token_usage else 0,
+                    completion_tokens=token_usage.completion_tokens if token_usage else 0,
+                    cached_tokens=token_usage.cached_tokens if token_usage else 0,
+                    latency_ms=latency_ms,
+                    success=True,
                 )
-            parsed: dict[str, Any] = json.loads(content)
-            raw_action = str(parsed.get("proposed_action", "ESCALATE_ITSM_MANUAL"))
-            bounded_action, overridden = _enforce_tier_guardrail(
-                raw_action, deterministic_tier
-            )
-            runbook = str(
-                parsed.get("recommended_runbook_id")
-                or _extract_top_runbook(context, scenario.candidate_runbook_id)
-            )
-            summary = str(parsed.get("triage_summary") or scenario.candidate_action_summary)
-            return LLMReasoningResult(
-                mode="azure_openai",
-                model_or_deployment=self.deployment,
-                triage_summary=summary,
-                recommended_runbook_id=runbook,
-                proposed_action=bounded_action,
-                llm_overridden_by_policy=overridden,
-                token_usage=token_usage,
-            )
-        except httpx.HTTPStatusError as exc:
-            logger.warning(
-                "Azure OpenAI/Foundry call failed (HTTP %s: %s); falling back to deterministic.",
-                exc.response.status_code,
-                exc.response.text[:200],
-            )
-            return self._deterministic_synthesis(
-                scenario, context, deterministic_tier, policy_reasons
-            )
-        except Exception as exc:
-            logger.warning(
-                "Azure OpenAI/Foundry call failed (%s); falling back to deterministic policy.",
-                type(exc).__name__,
-            )
-            return self._deterministic_synthesis(
-                scenario, context, deterministic_tier, policy_reasons
-            )
+                parsed: dict[str, Any] = json.loads(content)
+                raw_action = str(parsed.get("proposed_action", "ESCALATE_ITSM_MANUAL"))
+                bounded_action, overridden = _enforce_tier_guardrail(
+                    raw_action, deterministic_tier
+                )
+                runbook = str(
+                    parsed.get("recommended_runbook_id")
+                    or _extract_top_runbook(context, scenario.candidate_runbook_id)
+                )
+                summary = str(parsed.get("triage_summary") or scenario.candidate_action_summary)
+                return LLMReasoningResult(
+                    mode="azure_openai",
+                    model_or_deployment=self.deployment,
+                    triage_summary=summary,
+                    recommended_runbook_id=runbook,
+                    proposed_action=bounded_action,
+                    llm_overridden_by_policy=overridden,
+                    token_usage=token_usage,
+                )
+            except httpx.HTTPStatusError as exc:
+                latency_ms = (time.perf_counter() - t0) * 1000.0
+                span.set_attribute("http.status_code", exc.response.status_code)
+                record_llm_metrics(
+                    model=self.deployment,
+                    mode="azure_openai",
+                    prompt_tokens=0,
+                    completion_tokens=0,
+                    cached_tokens=0,
+                    latency_ms=latency_ms,
+                    success=False,
+                )
+                logger.warning(
+                    "Azure OpenAI/Foundry call failed (HTTP %s: %s); falling back to deterministic.",
+                    exc.response.status_code,
+                    exc.response.text[:200],
+                )
+                return self._deterministic_synthesis(
+                    scenario, context, deterministic_tier, policy_reasons
+                )
+            except Exception as exc:
+                latency_ms = (time.perf_counter() - t0) * 1000.0
+                record_llm_metrics(
+                    model=self.deployment,
+                    mode="azure_openai",
+                    prompt_tokens=0,
+                    completion_tokens=0,
+                    cached_tokens=0,
+                    latency_ms=latency_ms,
+                    success=False,
+                )
+                logger.warning(
+                    "Azure OpenAI/Foundry call failed (%s); falling back to deterministic policy.",
+                    type(exc).__name__,
+                )
+                return self._deterministic_synthesis(
+                    scenario, context, deterministic_tier, policy_reasons
+                )

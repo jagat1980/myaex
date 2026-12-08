@@ -118,6 +118,12 @@ variable "allowed_external_client_ips" {
   description = "Optional static public egress IPs allowed through APIM (e.g. IBM Cloud NAT + Foundry)"
 }
 
+variable "azure_ai_foundry_resource_id" {
+  type        = string
+  default     = "/subscriptions/d78af5f4-5d2d-4141-a725-2088437da0ca/resourceGroups/asmrg/providers/Microsoft.CognitiveServices/accounts/myaifoundryus"
+  description = "Optional ARM resource ID of Azure AI Foundry / OpenAI account for diagnostic logs and TPM/429 SLO alerts"
+}
+
 variable "tags" {
   type = map(string)
   default = {
