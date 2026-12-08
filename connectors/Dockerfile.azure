@@ -18,8 +18,8 @@ RUN pip install --no-cache-dir \
     "asyncpg>=0.29.0" \
     "azure-identity>=1.15.0" \
     "azure-mgmt-resourcegraph>=8.0.0" \
-    "opentelemetry-api>=1.28.0" \
-    "opentelemetry-sdk>=1.28.0" \
+    "opentelemetry-api>=1.28.0,<1.38.0" \
+    "opentelemetry-sdk>=1.28.0,<1.38.0" \
     "azure-monitor-opentelemetry-exporter>=1.0.0b30"
 
 # Create unprivileged non-root user
